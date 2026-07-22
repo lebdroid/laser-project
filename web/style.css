@@ -1,0 +1,202 @@
+        :root {
+            --bg: #000;
+            --panel: #0a0a0a;
+            --green: #0f0;
+            --border: #0f0;
+        }
+
+        body {
+            background: var(--bg);
+            color: var(--green);
+            font-family: monospace;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            margin: 20px;
+        }
+
+        .container {
+            display: flex;
+            gap: 20px;
+            width: 100%;
+            max-width: 1400px;
+        }
+
+        .panel {
+            display: flex;
+            flex-direction: column;
+            border: 1px solid var(--border);
+            padding: 15px;
+            background: var(--panel);
+        }
+
+        .panel-left {
+            flex: 0.8;
+        }
+
+        .panel-mid {
+            flex: 1.5;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .panel-right {
+            flex: 1;
+        }
+
+        #previewCanvas {
+            border: 2px solid var(--border);
+            background: #111;
+            image-rendering: pixelated;
+            width: 100%;
+            max-width: 600px;
+            aspect-ratio: 1;
+            cursor: grab;
+            box-shadow: 0 0 15px #0f04;
+        }
+
+        #previewCanvas:active {
+            cursor: grabbing;
+        }
+
+        textarea.code-output {
+            width: 100%;
+            height: 120px;
+            background: var(--bg);
+            color: var(--green);
+            border: 1px solid var(--border);
+            padding: 5px;
+            box-sizing: border-box;
+            margin-bottom: 10px;
+            font-family: "Trattatello", fantasy;
+        }
+
+        #textInput {
+            width: 100%;
+            height: 60px;
+            background: var(--bg);
+            color: var(--green);
+            border: 1px solid var(--border);
+            padding: 5px;
+            margin-bottom: 10px;
+            resize: vertical;
+            text-align: center;
+            box-sizing: border-box;
+            font-family: "Trattatello", fantasy;
+        }
+
+        input[type="file"],
+        select {
+            width: 100%;
+            margin-bottom: 10px;
+            background: var(--bg);
+            color: var(--green);
+            border: 1px solid var(--border);
+            padding: 5px;
+            box-sizing: border-box;
+        }
+
+        .slider-group {
+            width: 100%;
+            margin-bottom: 10px;
+            border-bottom: 1px dashed #333;
+            padding-bottom: 10px;
+        }
+
+        input[type="range"] {
+            width: 100%;
+            accent-color: var(--green);
+            box-sizing: border-box;
+        }
+
+        input[type="text"],
+        input[type="number"] {
+            background: var(--bg);
+            color: var(--green);
+            border: 1px solid var(--border);
+            padding: 10px;
+            box-sizing: border-box;
+            text-align: center;
+        }
+
+        .checkbox-container {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            margin-top: 10px;
+            background: #111;
+            padding: 10px;
+            border: 1px solid var(--border);
+            cursor: pointer;
+        }
+
+        button {
+            background: var(--bg);
+            border: 1px solid var(--border);
+            color: var(--green);
+            padding: 10px;
+            cursor: pointer;
+            width: 100%;
+            font-weight: bold;
+            margin-top: 5px;
+            transition: 0.2s;
+            text-transform: uppercase;
+        }
+
+        button:hover {
+            background: var(--green);
+            color: var(--bg);
+        }
+
+        .btn-large {
+            font-size: 1.2em;
+            border-width: 2px;
+            padding: 15px;
+        }
+
+        h3 {
+            margin-top: 0;
+            color: #fff;
+            border-bottom: 1px solid #333;
+            padding-bottom: 5px;
+            text-align: center;
+        }
+
+        label {
+            font-size: 0.9em;
+            display: block;
+            margin-bottom: 2px;
+        }
+
+        .calib-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+            margin-top: 10px;
+        }
+
+        .calib-box {
+            border: 1px dashed #444;
+            padding: 10px;
+            text-align: center;
+        }
+
+        .calib-box h4 {
+            margin: 0 0 10px 0;
+            color: #0ff;
+        }
+
+        .calib-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 5px;
+            font-size: 0.8em;
+        }
+
+        .calib-row input {
+            width: 60px;
+            padding: 5px;
+            font-size: 1em;
+        }

@@ -1,0 +1,18 @@
+# WiFi credentials — NEVER commit
+netconf.py
+
+# Python
+__pycache__/
+*.pyc
+
+# MicroPython
+*.mpy
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+*.swp
+*.swo
+*~

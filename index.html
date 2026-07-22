@@ -1,0 +1,1344 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="utf-8">
+    <title>Wireless Dual-Laser Controller</title>
+    <style>
+        :root {
+            --bg: #000;
+            --panel: #0a0a0a;
+            --green: #0f0;
+            --border: #0f0;
+        }
+
+        body {
+            background: var(--bg);
+            color: var(--green);
+            font-family: monospace;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            margin: 20px;
+        }
+
+        .container {
+            display: flex;
+            gap: 20px;
+            width: 100%;
+            max-width: 1400px;
+        }
+
+        .panel {
+            display: flex;
+            flex-direction: column;
+            border: 1px solid var(--border);
+            padding: 15px;
+            background: var(--panel);
+        }
+
+        .panel-left {
+            flex: 0.8;
+        }
+
+        .panel-mid {
+            flex: 1.5;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .panel-right {
+            flex: 1;
+        }
+
+        #previewCanvas {
+            border: 2px solid var(--border);
+            background: #111;
+            image-rendering: pixelated;
+            width: 100%;
+            max-width: 600px;
+            aspect-ratio: 1;
+            cursor: grab;
+            box-shadow: 0 0 15px #0f04;
+        }
+
+        #previewCanvas:active {
+            cursor: grabbing;
+        }
+
+        textarea.code-output {
+            width: 100%;
+            height: 120px;
+            background: var(--bg);
+            color: var(--green);
+            border: 1px solid var(--border);
+            padding: 5px;
+            box-sizing: border-box;
+            margin-bottom: 10px;
+            font-family: "Trattatello", fantasy;
+        }
+
+        #textInput {
+            width: 100%;
+            height: 60px;
+            background: var(--bg);
+            color: var(--green);
+            border: 1px solid var(--border);
+            padding: 5px;
+            margin-bottom: 10px;
+            resize: vertical;
+            text-align: center;
+            box-sizing: border-box;
+            font-family: "Trattatello", fantasy;
+        }
+
+        input[type="file"],
+        select {
+            width: 100%;
+            margin-bottom: 10px;
+            background: var(--bg);
+            color: var(--green);
+            border: 1px solid var(--border);
+            padding: 5px;
+            box-sizing: border-box;
+        }
+
+        .slider-group {
+            width: 100%;
+            margin-bottom: 10px;
+            border-bottom: 1px dashed #333;
+            padding-bottom: 10px;
+        }
+
+        input[type="range"] {
+            width: 100%;
+            accent-color: var(--green);
+            box-sizing: border-box;
+        }
+
+        input[type="text"],
+        input[type="number"] {
+            background: var(--bg);
+            color: var(--green);
+            border: 1px solid var(--border);
+            padding: 10px;
+            box-sizing: border-box;
+            text-align: center;
+        }
+
+        .checkbox-container {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            margin-top: 10px;
+            background: #111;
+            padding: 10px;
+            border: 1px solid var(--border);
+            cursor: pointer;
+        }
+
+        button {
+            background: var(--bg);
+            border: 1px solid var(--border);
+            color: var(--green);
+            padding: 10px;
+            cursor: pointer;
+            width: 100%;
+            font-weight: bold;
+            margin-top: 5px;
+            transition: 0.2s;
+            text-transform: uppercase;
+        }
+
+        button:hover {
+            background: var(--green);
+            color: var(--bg);
+        }
+
+        .btn-large {
+            font-size: 1.2em;
+            border-width: 2px;
+            padding: 15px;
+        }
+
+        h3 {
+            margin-top: 0;
+            color: #fff;
+            border-bottom: 1px solid #333;
+            padding-bottom: 5px;
+            text-align: center;
+        }
+
+        label {
+            font-size: 0.9em;
+            display: block;
+            margin-bottom: 2px;
+        }
+
+        .calib-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+            margin-top: 10px;
+        }
+
+        .calib-box {
+            border: 1px dashed #444;
+            padding: 10px;
+            text-align: center;
+        }
+
+        .calib-box h4 {
+            margin: 0 0 10px 0;
+            color: #0ff;
+        }
+
+        .calib-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 5px;
+            font-size: 0.8em;
+        }
+
+        .calib-row input {
+            width: 60px;
+            padding: 5px;
+            font-size: 1em;
+        }
+    </style>
+</head>
+
+<body>
+    <h2>WIRELESS DUAL-LASER MASTER</h2>
+    <div class="container">
+        <div class="panel panel-left">
+            <h3>1. Input Source</h3>
+            <select id="inputType" onchange="toggleInputMode()">
+                <option value="text">Text Engraving</option>
+                <option value="image">Image Raster</option>
+                <option value="draw">Free Draw</option>
+                <option value="generative">Generative Art</option>
+                <option value="svg">SVG Upload</option>
+                <option value="calibrate">Live Calibrate</option>
+            </select>
+            <div class="slider-group">
+                <label>Canvas Size (Max Grid): <span id="canvasSizeVal">261</span>px</label>
+                <input type="range" id="canvasSizeInput" min="101" max="501" step="2" value="261">
+            </div>
+
+            <div id="calibrateMode" style="display:none;">
+                <div style="background:#111; border:1px solid #050; padding:10px; font-size:0.9em; margin-bottom:10px;">
+                    <strong style="color:#0f0;">HOW TO CALIBRATE:</strong><br>
+                    1. Select Turret A or B in the Manual Console.<br>
+                    2. Click anywhere on the grid below to jog the laser directly to that spot.<br>
+                    3. Click <strong>SET ZERO (0,0)</strong> when aligned.
+                </div>
+            </div>
+            <div id="textMode">
+                <textarea id="textInput" placeholder="Type here...">GLOW</textarea>
+                <div class="slider-group">
+                    <label>Font Size: <span id="fontVal">40</span></label>
+                    <input type="range" id="fontSize" min="10" max="150" value="40">
+                </div>
+                <div class="slider-group">
+                    <label>Threshold: <span id="threshValT">128</span></label>
+                    <input type="range" id="thresholdT" min="1" max="255" value="128">
+                    <label class="checkbox-container">
+                        <input type="checkbox" id="invertOutputT"><strong>Invert (Negative)</strong>
+                    </label>
+                </div>
+            </div>
+            <div id="imageMode" style="display:none;">
+                <input type="file" id="imageLoader" accept="image/*">
+                <div class="slider-group">
+                    <label>Image Zoom: <span id="zoomVal">100</span>px</label>
+                    <input type="range" id="zoom" min="20" max="400" value="100">
+                </div>
+                <div class="slider-group">
+                    <label>Threshold: <span id="threshValI">128</span></label>
+                    <input type="range" id="thresholdI" min="1" max="255" value="128">
+                    <label class="checkbox-container">
+                        <input type="checkbox" id="invertOutputI"><strong>Invert (Negative)</strong>
+                    </label>
+                </div>
+            </div>
+            <div id="drawMode" style="display:none;">
+                <button onclick="clearGrid()">Clear Canvas</button>
+            </div>
+            <div id="generativeMode" style="display:none;">
+                <div class="slider-group">
+                    <label>Pattern</label>
+                    <select id="genPattern">
+                        <option value="spiral">Spiral</option>
+                        <option value="wave">Sine Wave</option>
+                        <option value="spirograph">Spirograph</option>
+                        <option value="guilloche">Guilloché</option>
+                        <option value="lissajous">Lissajous</option>
+                        <option value="epitrochoid">Epitrochoid</option>
+                        <option value="rose">Rose</option>
+                        <option value="butterfly">Butterfly</option>
+                        <option value="harmonograph">Harmonograph</option>
+                    </select>
+                </div>
+                <div class="slider-group">
+                    <label>Loops / Cycles: <span id="loopsVal">15</span></label>
+                    <input type="range" id="loopsSlider" min="2" max="40" value="15"
+                        oninput="document.getElementById('loopsVal').innerText=this.value">
+                </div>
+                <div class="slider-group">
+                    <label>Smoothness (points): <span id="pointsVal">1200</span></label>
+                    <input type="range" id="pointsSlider" min="200" max="3000" step="100" value="1200"
+                        oninput="document.getElementById('pointsVal').innerText=this.value">
+                </div>
+                <button onclick="generateStreamFromPattern()" class="btn-large">PREPARE JOB</button>
+                <p style="color:#888; font-size:0.8em; text-align:center;">Click to build the vector stream, then press
+                    STREAM JOB</p>
+            </div>
+
+            <div id="svgMode" style="display:none;">
+                <button onclick="debugStream()" style="margin-top:5px; background:#222;">🔍 Show First 20 Lines in
+                    Console</button>
+                <div class="slider-group">
+                    <label>Sampling Density: <span id="svgDensityVal">2000</span></label>
+                    <input type="range" id="svgDensity" min="200" max="5000" step="100" value="2000"
+                        oninput="document.getElementById('svgDensityVal').innerText=this.value">
+                </div>
+                <input type="file" id="svgLoader" accept=".svg">
+                <button onclick="loadSVGFile()" style="margin-top:10px;">Parse SVG &amp; Prepare</button>
+                <p style="color:#888; font-size:0.8em; text-align:center;">Upload an SVG file with &lt;path&gt; tags.
+                    Press STREAM JOB after parsing.</p>
+            </div>
+            <button onclick="resetPosition()" style="margin-top: 15px;">Recenter Artwork</button>
+        </div>
+
+        <div class="panel panel-mid">
+            <h3>2. Live Visualizer</h3>
+            <canvas id="sourceCanvas" style="display:none;"></canvas>
+            <canvas id="previewCanvas"></canvas>
+            <p style="font-size: 11px; color: #888; text-align: center;">Center = 0,0</p>
+        </div>
+
+        <div class="panel panel-right">
+            <h3>3. Wireless Execution</h3>
+            <div class="slider-group" style="border: none;">
+                <label>Motor Speed Interval: <span id="speedVal">2000</span> µs</label>
+                <input type="range" id="speedInput" min="1000" max="8000" step="100" value="2000">
+            </div>
+            <!-- ===== DUAL-TURRET COORDINATION MODE ===== -->
+            <div class="slider-group" style="border: none;">
+                <label>Dual Turret Mode:</label>
+                <select id="dualMode" style="width:100%;">
+                    <option value="simultaneous">Simultaneous (A↓ B↑)</option>
+                    <option value="delay">Delayed Follow (A then B)</option>
+                </select>
+            </div>
+            <div class="slider-group" id="delaySettings" style="display:none;">
+                <label>Delay for Turret B: <span id="delayStepsVal">200</span> steps</label>
+                <input type="range" id="delaySteps" min="20" max="800" step="20" value="200"
+                    oninput="document.getElementById('delayStepsVal').innerText=this.value">
+            </div>
+            <!-- ===== END OF DUAL-TURRET MODE ===== -->
+            <textarea id="gcodeOutput" class="code-output" placeholder="G-code will populate here..."
+                readonly></textarea>
+
+            <div style="display: flex; gap: 5px;">
+                <button id="btnSend" class="btn-large" onclick="startStreamJob()" style="flex: 2;">STREAM JOB</button>
+            </div>
+            <button onclick="stopStream()" style="color: #f00; border-color: #f00;">EMERGENCY STOP</button>
+            <p id="statusMsg"
+                style="text-align: center; font-weight: bold; margin-top: 5px; margin-bottom: 15px; color: #aaa;">
+                Connecting...</p>
+
+            <h3>4. Manual Console</h3>
+            <div style="display:flex; gap: 10px; margin-bottom: 10px;">
+                <select id="manualTarget" style="flex: 0.5;">
+                    <option value="A">Turret A</option>
+                    <option value="B">Turret B</option>
+                    <option value="BOTH">Both</option>
+                </select>
+                <input type="text" id="manualGcode" placeholder="G0 X50 Y50" style="flex:1; text-align: left;">
+                <button onclick="submitManual()" style="width: 80px; margin: 0;">SEND</button>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 5px;">
+                <button onclick="sendFast('M3')">LASER ON</button>
+                <button onclick="sendFast('M5')">LASER OFF</button>
+                <button onclick="calibrateSetZero()" style="color:#0ff; border-color:#0ff;">SET ZERO</button>
+                <button onclick="sendFast('UNLOCK')" style="color:#f00; border-color:#f00;">UNLOCK MOTOR</button>
+            </div>
+
+            <h3 style="margin-top: 20px;">5. Directional Hardware Skew</h3>
+            <p style="font-size: 0.75em; color: #888; text-align: center; margin:0;">Value = "Drift steps per 100 units
+                of travel"</p>
+            <div class="calib-grid">
+                <div class="calib-box">
+                    <h4>TURRET A (TOP)</h4>
+                    <div class="calib-row"><span>UP (+Y) Shift X:</span> <input type="number" step="0.5" id="cfg_A_up"
+                            onchange="updateCfg('A','up',this.value)"></div>
+                    <div class="calib-row"><span>DN (-Y) Shift X:</span> <input type="number" step="0.5" id="cfg_A_down"
+                            onchange="updateCfg('A','down',this.value)"></div>
+                    <div class="calib-row"><span>RT (+X) Shift Y:</span> <input type="number" step="0.5"
+                            id="cfg_A_right" onchange="updateCfg('A','right',this.value)"></div>
+                    <div class="calib-row"><span>LF (-X) Shift Y:</span> <input type="number" step="0.5" id="cfg_A_left"
+                            onchange="updateCfg('A','left',this.value)"></div>
+                    <!-- NEW per-direction scale factors -->
+                    <div class="calib-row"><span>Scale X (+):</span> <input type="number" step="0.01"
+                            id="cfg_A_scale_x_pos" onchange="updateCfg('A','scale_x_pos',this.value)"></div>
+                    <div class="calib-row"><span>Scale X (-):</span> <input type="number" step="0.01"
+                            id="cfg_A_scale_x_neg" onchange="updateCfg('A','scale_x_neg',this.value)"></div>
+                    <div class="calib-row"><span>Scale Y (+):</span> <input type="number" step="0.01"
+                            id="cfg_A_scale_y_pos" onchange="updateCfg('A','scale_y_pos',this.value)"></div>
+                    <div class="calib-row"><span>Scale Y (-):</span> <input type="number" step="0.01"
+                            id="cfg_A_scale_y_neg" onchange="updateCfg('A','scale_y_neg',this.value)"></div>
+                </div>
+                <div class="calib-box">
+                    <h4>TURRET B (BOT)</h4>
+                    <div class="calib-row"><span>UP (+Y) Shift X:</span> <input type="number" step="0.5" id="cfg_B_up"
+                            onchange="updateCfg('B','up',this.value)"></div>
+                    <div class="calib-row"><span>DN (-Y) Shift X:</span> <input type="number" step="0.5" id="cfg_B_down"
+                            onchange="updateCfg('B','down',this.value)"></div>
+                    <div class="calib-row"><span>RT (+X) Shift Y:</span> <input type="number" step="0.5"
+                            id="cfg_B_right" onchange="updateCfg('B','right',this.value)"></div>
+                    <div class="calib-row"><span>LF (-X) Shift Y:</span> <input type="number" step="0.5" id="cfg_B_left"
+                            onchange="updateCfg('B','left',this.value)"></div>
+                    <!-- NEW per-direction scale factors -->
+                    <div class="calib-row"><span>Scale X (+):</span> <input type="number" step="0.01"
+                            id="cfg_B_scale_x_pos" onchange="updateCfg('B','scale_x_pos',this.value)"></div>
+                    <div class="calib-row"><span>Scale X (-):</span> <input type="number" step="0.01"
+                            id="cfg_B_scale_x_neg" onchange="updateCfg('B','scale_x_neg',this.value)"></div>
+                    <div class="calib-row"><span>Scale Y (+):</span> <input type="number" step="0.01"
+                            id="cfg_B_scale_y_pos" onchange="updateCfg('B','scale_y_pos',this.value)"></div>
+                    <div class="calib-row"><span>Scale Y (-):</span> <input type="number" step="0.01"
+                            id="cfg_B_scale_y_neg" onchange="updateCfg('B','scale_y_neg',this.value)"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- Core Application Logic ---
+        let CANVAS_SIZE = 261; // Scaled up 30% per request
+        let OFFSET = Math.floor(CANVAS_SIZE / 2);
+
+        const sourceCanvas = document.getElementById('sourceCanvas'); const sourceCtx = sourceCanvas.getContext('2d');
+        const previewCanvas = document.getElementById('previewCanvas'); const previewCtx = previewCanvas.getContext('2d');
+
+        sourceCanvas.width = CANVAS_SIZE; sourceCanvas.height = CANVAS_SIZE;
+        previewCanvas.width = CANVAS_SIZE; previewCanvas.height = CANVAS_SIZE;
+
+        let currentMode = 'text', currentImage = null;
+        let contentOffsetX = 0, contentOffsetY = 0;
+        let isDragging = false, dragStartX = 0, dragStartY = 0;
+        let drawHistory = [], isPenDown = false, isFirstPoint = false;
+        let lastX = -999, lastY = -999, calX = 0, calY = 0;
+
+        document.getElementById('canvasSizeInput').addEventListener('input', (e) => {
+            document.getElementById('canvasSizeVal').innerText = e.target.value;
+            CANVAS_SIZE = parseInt(e.target.value);
+            OFFSET = Math.floor(CANVAS_SIZE / 2);
+            sourceCanvas.width = CANVAS_SIZE; sourceCanvas.height = CANVAS_SIZE;
+            previewCanvas.width = CANVAS_SIZE; previewCanvas.height = CANVAS_SIZE;
+            resetPosition();
+        });
+
+        const triggers = ['textInput', 'fontSize', 'thresholdT', 'invertOutputT', 'zoom', 'thresholdI', 'invertOutputI'];
+        triggers.forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.addEventListener('input', (e) => {
+                if (document.getElementById(id.replace('T', '').replace('I', '') + 'Val')) {
+                    document.getElementById(id.replace('T', '').replace('I', '') + 'Val').innerText = e.target.value;
+                }
+                processSource();
+            });
+        });
+
+        document.getElementById('imageLoader').addEventListener('change', function (e) {
+            const r = new FileReader();
+            r.onload = function (event) {
+                const img = new Image();
+                img.onload = function () { currentImage = img; resetPosition(); }
+                img.src = event.target.result;
+            }
+            if (e.target.files[0]) r.readAsDataURL(e.target.files[0]);
+        });
+
+        function toggleInputMode() {
+            currentMode = document.getElementById('inputType').value;
+            document.getElementById('textMode').style.display = currentMode === 'text' ? 'flex' : 'none';
+            document.getElementById('imageMode').style.display = currentMode === 'image' ? 'flex' : 'none';
+            document.getElementById('drawMode').style.display = currentMode === 'draw' ? 'block' : 'none';
+            document.getElementById('calibrateMode').style.display = currentMode === 'calibrate' ? 'block' : 'none';
+            document.getElementById('generativeMode').style.display = currentMode === 'generative' ? 'block' : 'none';
+            document.getElementById('svgMode').style.display = currentMode === 'svg' ? 'block' : 'none';
+
+            previewCanvas.style.cursor = (currentMode === 'draw' || currentMode === 'calibrate') ? 'crosshair' : 'grab';
+            if (currentMode === 'draw') processSource();
+            else if (currentMode === 'calibrate') { calX = OFFSET; calY = OFFSET; drawCalibrationCrosshair(calX, calY); }
+            else if (currentMode === 'generative' && jobStream.length > 0) {
+                // Regenerate preview from existing stream? Actually we'll just show the last generated coords.
+                // But we can call drawVectorPreview with the originalCoords stored last time.
+                // To keep it simple, we'll skip auto-preview here; user will see it after pressing PREPARE.
+            }
+            else if (currentMode === 'svg' && jobStream.length > 0) {
+                // Same: preview was drawn when SVG was parsed.
+            }
+            else resetPosition();
+        }
+
+        function debugStream() {
+            if (!jobStream || jobStream.length === 0) return alert("No job stream. Parse an SVG first.");
+            console.clear();
+            for (let i = 0; i < Math.min(20, jobStream.length); i++) {
+                console.log(jobStream[i]);
+            }
+        }
+        function resetPosition() { contentOffsetX = 0; contentOffsetY = 0; processSource(); }
+
+        function drawVectorPreview(coordArray) {
+            const ctx = previewCtx;
+            ctx.fillStyle = "#111";
+            ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+
+            // Centre crosshair
+            ctx.strokeStyle = "#050";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(OFFSET, 0); ctx.lineTo(OFFSET, CANVAS_SIZE);
+            ctx.moveTo(0, OFFSET); ctx.lineTo(CANVAS_SIZE, OFFSET);
+            ctx.stroke();
+
+            if (!coordArray || coordArray.length === 0) return;
+
+            function toCanvas(pt) {
+                return { px: pt.x + OFFSET, py: OFFSET - pt.y };
+            }
+
+            // DRAW LOGIC:
+            // We check the NEXT point's laser state. If next.lzr === 1, it means 
+            // the laser should be ON while traveling from curr to next.
+            for (let i = 0; i < coordArray.length - 1; i++) {
+                const curr = coordArray[i];
+                const next = coordArray[i + 1];
+
+                // --- THIS IS THE FIXED LINE ---
+                if (next.lzr !== 1) continue;
+
+                const p1 = toCanvas(curr);
+                const p2 = toCanvas(next);
+                ctx.beginPath();
+                ctx.strokeStyle = "#0f0";
+                ctx.lineWidth = 1.5;
+                ctx.moveTo(p1.px, p1.py);
+                ctx.lineTo(p2.px, p2.py);
+                ctx.stroke();
+            }
+
+            // Mark start (yellow) and end (red)
+            if (coordArray.length > 0) {
+                let start = toCanvas(coordArray[0]);
+                let end = toCanvas(coordArray[coordArray.length - 1]);
+
+                ctx.fillStyle = "#ff0";
+                ctx.beginPath();
+                ctx.arc(start.px, start.py, 4, 0, 2 * Math.PI);
+                ctx.fill();
+
+                ctx.fillStyle = "#f00";
+                ctx.beginPath();
+                ctx.arc(end.px, end.py, 4, 0, 2 * Math.PI);
+                ctx.fill();
+            }
+        }
+
+        previewCanvas.addEventListener('mousedown', (e) => {
+            if (currentMode === 'draw') { isPenDown = true; isFirstPoint = true; executeDraw(e); }
+            else if (currentMode === 'calibrate') { executeCalibrate(e); }
+            else { isDragging = true; dragStartX = e.clientX; dragStartY = e.clientY; }
+        });
+
+        previewCanvas.addEventListener('mousemove', (e) => {
+            if (currentMode === 'draw') { if (isPenDown) executeDraw(e); }
+            else if (isDragging) {
+                const rect = previewCanvas.getBoundingClientRect();
+                contentOffsetX += ((e.clientX - dragStartX) * (CANVAS_SIZE / rect.width));
+                contentOffsetY += ((e.clientY - dragStartY) * (CANVAS_SIZE / rect.height));
+                dragStartX = e.clientX; dragStartY = e.clientY;
+                processSource();
+            }
+        });
+
+        previewCanvas.addEventListener('mouseup', () => { isDragging = false; isPenDown = false; });
+        previewCanvas.addEventListener('mouseleave', () => { isDragging = false; isPenDown = false; });
+
+        window.addEventListener('keydown', function (e) {
+            if (currentMode !== 'calibrate') return;
+            const step = 5;
+            switch (e.key) {
+                case 'ArrowUp': calY = Math.max(0, calY - step); break;
+                case 'ArrowDown': calY = Math.min(CANVAS_SIZE - 1, calY + step); break;
+                case 'ArrowLeft': calX = Math.max(0, calX - step); break;
+                case 'ArrowRight': calX = Math.min(CANVAS_SIZE - 1, calX + step); break;
+                default: return;
+            }
+            e.preventDefault();
+            drawCalibrationCrosshair(calX, calY);
+            sendJogFromCrosshair();
+        });
+
+        function executeCalibrate(e) {
+            const rect = previewCanvas.getBoundingClientRect();
+            let px = Math.floor((e.clientX - rect.left) * (CANVAS_SIZE / rect.width));
+            let py = Math.floor((e.clientY - rect.top) * (CANVAS_SIZE / rect.height));
+            if (px < 0 || py < 0 || px >= CANVAS_SIZE || py >= CANVAS_SIZE) return;
+            calX = px; calY = py; drawCalibrationCrosshair(calX, calY); sendJogFromCrosshair();
+        }
+
+        function drawCalibrationCrosshair(x, y) {
+            previewCtx.fillStyle = "#111"; previewCtx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+            previewCtx.strokeStyle = "#050"; previewCtx.lineWidth = 1;
+            previewCtx.beginPath(); previewCtx.moveTo(OFFSET, 0); previewCtx.lineTo(OFFSET, CANVAS_SIZE); previewCtx.stroke();
+            previewCtx.beginPath(); previewCtx.moveTo(0, OFFSET); previewCtx.lineTo(CANVAS_SIZE, OFFSET); previewCtx.stroke();
+
+            previewCtx.strokeStyle = "#f00"; previewCtx.lineWidth = 2;
+            previewCtx.beginPath(); previewCtx.arc(x, y, 6, 0, Math.PI * 2); previewCtx.stroke();
+            previewCtx.beginPath(); previewCtx.moveTo(x - 10, y); previewCtx.lineTo(x + 10, y); previewCtx.stroke();
+            previewCtx.beginPath(); previewCtx.moveTo(x, y - 10); previewCtx.lineTo(x, y + 10); previewCtx.stroke();
+        }
+
+        function sendJogFromCrosshair() { sendFast(`G0 X${calX - OFFSET} Y${OFFSET - calY}`); }
+        function calibrateSetZero() { sendFast('HOME'); calX = OFFSET; calY = OFFSET; if (currentMode === 'calibrate') { drawCalibrationCrosshair(calX, calY); sendJogFromCrosshair(); } }
+
+        function executeDraw(e) {
+            const rect = previewCanvas.getBoundingClientRect();
+            let px = Math.floor((e.clientX - rect.left) * (CANVAS_SIZE / rect.width));
+            let py = Math.floor((e.clientY - rect.top) * (CANVAS_SIZE / rect.height));
+            if (px < 0 || py < 0 || px >= CANVAS_SIZE || py >= CANVAS_SIZE) return;
+
+            let X = px - OFFSET; let Y = OFFSET - py;
+            if (!isFirstPoint && Math.hypot(X - lastX, Y - lastY) < 3) return;
+
+            if (isFirstPoint) { previewCtx.fillStyle = "#0f0"; previewCtx.fillRect(px, py, 2, 2); }
+            else { previewCtx.beginPath(); previewCtx.strokeStyle = "#0f0"; previewCtx.lineWidth = 2; previewCtx.moveTo(lastCanvasX, lastCanvasY); previewCtx.lineTo(px, py); previewCtx.stroke(); }
+
+            lastX = X; lastY = Y; lastCanvasX = px; lastCanvasY = py;
+            let cmd = isFirstPoint ? `G0 X${X} Y${Y}` : `G1 X${X} Y${Y}`;
+            isFirstPoint = false; drawHistory.push(cmd);
+            if (drawHistory.length > 0) document.getElementById('gcodeOutput').value = drawHistory.join("\n");
+        }
+
+        function clearGrid() { previewCtx.fillStyle = "#000"; previewCtx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE); drawHistory = []; document.getElementById('gcodeOutput').value = ""; }
+
+        function processSource() {
+            if (currentMode === 'draw') return;
+            const isInverted = document.getElementById(currentMode === 'text' ? 'invertOutputT' : 'invertOutputI').checked;
+            sourceCtx.fillStyle = "#ffffff"; sourceCtx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+
+            if (currentMode === 'text') {
+                const text = document.getElementById('textInput').value;
+                const fontSize = parseInt(document.getElementById('fontSize').value);
+                const lines = text.split('\n');
+                sourceCtx.fillStyle = "#000000"; sourceCtx.font = `bold ${fontSize}px sans-serif`;
+                sourceCtx.textAlign = "center"; sourceCtx.textBaseline = "middle";
+                const startY = (CANVAS_SIZE / 2) - (((lines.length - 1) * (fontSize * 1.1)) / 2) + contentOffsetY;
+                lines.forEach((line, i) => sourceCtx.fillText(line, (CANVAS_SIZE / 2) + contentOffsetX, startY + (i * fontSize * 1.1)));
+            }
+            else if (currentMode === 'image' && currentImage) {
+                const drawSize = parseInt(document.getElementById('zoom').value);
+                const aspect = currentImage.width / currentImage.height;
+                let drawW = drawSize, drawH = drawSize;
+                if (aspect > 1) drawH = drawW / aspect; else drawW = drawH * aspect;
+                sourceCtx.drawImage(currentImage, ((CANVAS_SIZE - drawW) / 2) + contentOffsetX, ((CANVAS_SIZE - drawH) / 2) + contentOffsetY, drawW, drawH);
+            }
+
+            const data = sourceCtx.getImageData(0, 0, CANVAS_SIZE, CANVAS_SIZE).data;
+            const threshold = parseInt(document.getElementById(currentMode === 'text' ? 'thresholdT' : 'thresholdI').value);
+            previewCtx.fillStyle = "#000"; previewCtx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE); previewCtx.fillStyle = "#0f0";
+
+            let gcode = [];
+            for (let y = 0; y < CANVAS_SIZE; y++) {
+                let isEven = (y % 2 === 0); let burning = false;
+                for (let i = 0; i < CANVAS_SIZE; i++) {
+                    let px = isEven ? i : (CANVAS_SIZE - 1 - i);
+                    let idx = (y * CANVAS_SIZE + px) * 4;
+                    let isDark = (data[idx] * 0.299 + data[idx + 1] * 0.587 + data[idx + 2] * 0.114) < threshold;
+                    if (isInverted) isDark = !isDark;
+                    if (isDark) previewCtx.fillRect(px, y, 1, 1);
+
+                    let X = px - OFFSET; let Y = OFFSET - y;
+                    if (isDark && !burning) { burning = true; gcode.push(`G0 X${X} Y${Y}`); }
+                    else if (!isDark && burning) { burning = false; gcode.push(`G1 X${isEven ? X - 1 : X + 1} Y${Y}`); }
+                }
+                if (burning) gcode.push(`G1 X${isEven ? OFFSET : -OFFSET} Y${OFFSET - y}`);
+            }
+            document.getElementById('gcodeOutput').value = gcode.join("\n");
+        }
+        processSource();
+
+        function generateCoords(reverseY) {
+            const isInverted = document.getElementById(currentMode === 'text' ? 'invertOutputT' : 'invertOutputI').checked;
+            const threshold = parseInt(document.getElementById(currentMode === 'text' ? 'thresholdT' : 'thresholdI').value);
+            const srcData = sourceCtx.getImageData(0, 0, CANVAS_SIZE, CANVAS_SIZE).data;
+            let coords = [];
+
+            for (let row = 0; row < CANVAS_SIZE; row++) {
+                let y = reverseY ? (CANVAS_SIZE - 1 - row) : row;
+                let isEven = (row % 2 === 0);
+                let lightShouldBeOn = false;
+
+                for (let i = 0; i < CANVAS_SIZE; i++) {
+                    let px = isEven ? i : (CANVAS_SIZE - 1 - i);
+                    let idx = (y * CANVAS_SIZE + px) * 4;
+                    let isDark = (srcData[idx] * 0.299 + srcData[idx + 1] * 0.587 + srcData[idx + 2] * 0.114) < threshold;
+                    let activeGlowPixel = isInverted ? !isDark : isDark;
+
+                    let X = px - OFFSET; let Y = OFFSET - y;
+
+                    if (activeGlowPixel && !lightShouldBeOn) {
+                        coords.push({ nx: X, ny: Y, lzr: 0 });
+                        coords.push({ nx: X, ny: Y, lzr: 1 });
+                        lightShouldBeOn = true;
+                    } else if (!activeGlowPixel && lightShouldBeOn) {
+                        let lastX = isEven ? (px - 1) - OFFSET : (px + 1) - OFFSET;
+                        coords.push({ nx: lastX, ny: Y, lzr: 1 });
+                        coords.push({ nx: lastX, ny: Y, lzr: 0 });
+                        lightShouldBeOn = false;
+                    }
+                }
+                if (lightShouldBeOn) {
+                    let lastX = isEven ? (CANVAS_SIZE - 1) - OFFSET : -OFFSET;
+                    coords.push({ nx: lastX, ny: OFFSET - y, lzr: 1 });
+                    coords.push({ nx: lastX, ny: OFFSET - y, lzr: 0 });
+                }
+            }
+            return coords;
+        }
+
+        function generateStreamFromPattern() {
+            const pattern = document.getElementById('genPattern').value;
+            const loops = parseInt(document.getElementById('loopsSlider').value);
+            const totalPoints = parseInt(document.getElementById('pointsSlider').value);
+            const maxRadius = OFFSET - 5;
+
+            let originalCoords = [];
+
+            // --- Helper: scale all raw coordinates to fit maxRadius (two‑pass) ---
+            function scaleToFit(rawPoints) {
+                let maxExtent = 0;
+                rawPoints.forEach(p => {
+                    maxExtent = Math.max(maxExtent, Math.abs(p.x), Math.abs(p.y));
+                });
+                if (maxExtent === 0) maxExtent = 1;
+                return rawPoints.map(p => ({
+                    x: Math.round(p.x * (maxRadius / maxExtent)),
+                    y: Math.round(p.y * (maxRadius / maxExtent)),
+                    lzr: p.lzr
+                }));
+            }
+
+            for (let i = 0; i < totalPoints; i++) {
+                let t = i / (totalPoints - 1);   // 0 .. 1
+                let xVal, yVal;
+
+                if (pattern === 'spiral') {
+                    let theta = t * loops * 2 * Math.PI;
+                    let radius = t * maxRadius;
+                    xVal = Math.round(radius * Math.cos(theta));
+                    yVal = Math.round(radius * Math.sin(theta));
+                }
+                else if (pattern === 'wave') {
+                    const margin = 5;
+                    const rangeX = 2 * OFFSET - margin * 2;
+                    const rangeY = rangeX;
+                    xVal = Math.round(-OFFSET + margin + t * rangeX);
+                    let yLinear = -OFFSET + margin + t * rangeY;
+                    let amplitude = Math.min(CANVAS_SIZE * 0.3, OFFSET - margin);
+                    yVal = Math.round(yLinear + Math.sin(t * loops * 2 * Math.PI) * amplitude);
+                    yVal = Math.max(-OFFSET + margin, Math.min(OFFSET - margin, yVal));
+                }
+                else if (pattern === 'spirograph') {
+                    const R = maxRadius * 0.75;
+                    const r = R * (0.3 + 0.2 * (loops % 5) / 5);
+                    const d = r * 0.8;
+                    const theta = t * loops * 2 * Math.PI;
+                    const cx = (R - r) * Math.cos(theta);
+                    const cy = (R - r) * Math.sin(theta);
+                    const angle = (R - r) / r * theta;
+                    xVal = Math.round(cx + d * Math.cos(angle));
+                    yVal = Math.round(cy - d * Math.sin(angle));
+                }
+                else if (pattern === 'guilloche') {
+                    const k = loops;
+                    const A = maxRadius * 0.6;
+                    const B = maxRadius * 0.3;
+                    const theta = t * 2 * Math.PI * loops;
+                    const radius = A * Math.cos(k * theta) + B;
+                    const safeR = Math.min(radius, maxRadius);
+                    xVal = Math.round(safeR * Math.cos(theta));
+                    yVal = Math.round(safeR * Math.sin(theta));
+                }
+                else if (pattern === 'lissajous') {
+                    const a = loops;
+                    const b = loops + 1;
+                    xVal = Math.round(maxRadius * Math.sin(a * t * 2 * Math.PI));
+                    yVal = Math.round(maxRadius * Math.sin(b * t * 2 * Math.PI));
+                }
+                else if (pattern === 'epitrochoid') {
+                    const R = maxRadius * 0.6;                  // larger fixed circle
+                    const r = R * (0.4 + 0.15 * (loops % 1));   // rolling circle radius
+                    const d = r * 0.6;                          // pen distance (small hole)
+
+                    // FIX: Calculate the maximum theoretical extent of the entire curve ONCE
+                    const globalMaxExtent = (R + r) + d;
+                    const scale = globalMaxExtent > 0 ? maxRadius / globalMaxExtent : 1;
+
+                    const theta = t * loops * 2 * Math.PI;
+                    const cx = (R + r) * Math.cos(theta);
+                    const cy = (R + r) * Math.sin(theta);
+                    const angle = (R + r) / r * theta;
+                    const rawX = cx - d * Math.cos(angle);
+                    const rawY = cy - d * Math.sin(angle);
+
+                    // FIX: Apply the constant global scale factor uniformly to all points
+                    xVal = Math.round(rawX * scale);
+                    yVal = Math.round(rawY * scale);
+
+                }
+                else if (pattern === 'rose') {
+                    const k = loops;
+                    const theta = t * 2 * Math.PI;
+                    const radius = maxRadius * Math.cos(k * theta);
+                    xVal = Math.round(radius * Math.cos(theta));
+                    yVal = Math.round(radius * Math.sin(theta));
+                }
+                else if (pattern === 'butterfly') {
+                    const tButterfly = t * 12 * Math.PI * loops;
+                    const factor = Math.exp(Math.cos(tButterfly)) - 2 * Math.cos(4 * tButterfly) - Math.pow(Math.sin(tButterfly / 12), 5);
+                    const scale = maxRadius / 4;
+                    xVal = Math.round(Math.sin(tButterfly) * factor * scale);
+                    yVal = Math.round(Math.cos(tButterfly) * factor * scale);
+                }
+                else if (pattern === 'harmonograph') {
+                    // ----- FIXED HARMONOGRAPH -----
+                    // Use a fixed total time (so the decay envelope looks full)
+                    const totalTime = 12 * Math.PI;
+                    const tTime = t * totalTime;
+
+                    // Frequencies scale with loops for density
+                    const f1 = 2.0 * loops;
+                    const f2 = 5.0 * loops;
+                    const f3 = 3.0 * loops;
+                    const f4 = 4.0 * loops;
+
+                    // Damping rates (constant, so envelope is independent of loops)
+                    const d1 = 0.12, d2 = 0.15, d3 = 0.10, d4 = 0.13;
+                    const p1 = 0, p2 = 1.3, p3 = 0.7, p4 = 2.0;
+                    const A1 = 1.0, A2 = 0.5, A3 = 1.0, A4 = 0.6;
+
+                    const rawX = A1 * Math.sin(f1 * tTime + p1) * Math.exp(-d1 * tTime) +
+                        A2 * Math.sin(f2 * tTime + p2) * Math.exp(-d2 * tTime);
+                    const rawY = A3 * Math.sin(f3 * tTime + p3) * Math.exp(-d3 * tTime) +
+                        A4 * Math.sin(f4 * tTime + p4) * Math.exp(-d4 * tTime);
+
+                    // Store raw coords for later two‑pass scaling
+                    if (!this._rawHarmono) this._rawHarmono = [];
+                    this._rawHarmono.push({ x: rawX, y: rawY, lzr: (i === 0) ? 0 : 1 });
+                    continue;   // skip the push below, we'll process after the loop
+                }
+
+                // First point is a travel move (laser off)
+                let lzrState = (i === 0) ? 0 : 1;
+                originalCoords.push({ x: xVal, y: yVal, lzr: lzrState });
+            }
+
+            // Harmonograph post‑processing (two‑pass scale to fit)
+            if (pattern === 'harmonograph' && this._rawHarmono) {
+                originalCoords = scaleToFit(this._rawHarmono);
+                delete this._rawHarmono;
+            }
+
+            // Dual arrays – Turret A forward, Turret B reversed (identical laser states)
+            let coordsA = [...originalCoords];
+            let coordsB = [...originalCoords].reverse();
+            // let coordsB = [...originalCoords]
+
+            jobStream = buildDualStream(coordsA, coordsB);
+
+            drawVectorPreview(originalCoords);
+            document.getElementById('statusMsg').innerText = `Toolpath ready (${jobStream.length} lines).`;
+        }
+        function loadSVGFile() {
+            const fileInput = document.getElementById('svgLoader');
+            if (!fileInput.files.length) return alert("Choose an SVG file first.");
+
+            const reader = new FileReader();
+            reader.onload = function (e) {
+                const svgText = e.target.result;
+                const parser = new DOMParser();
+                const doc = parser.parseFromString(svgText, "image/svg+xml");
+                const paths = doc.querySelectorAll("path");
+                const density = parseInt(document.getElementById('svgDensity').value) || 2000;
+
+                let rawCoords = [];
+                let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+
+                // Pass 1: Find the bounding box of the entire SVG
+                paths.forEach(path => {
+                    const len = path.getTotalLength();
+                    const step = Math.max(1, Math.floor(len / density) || 1);
+                    for (let s = 0; s <= len; s += step) {
+                        let pt = path.getPointAtLength(s);
+                        rawCoords.push({ x: pt.x, y: pt.y });
+                        if (pt.x < minX) minX = pt.x;
+                        if (pt.y < minY) minY = pt.y;
+                        if (pt.x > maxX) maxX = pt.x;
+                        if (pt.y > maxY) maxY = pt.y;
+                    }
+                });
+
+                if (rawCoords.length === 0) return alert("No path data found.");
+
+                const svgWidth = maxX - minX;
+                const svgHeight = maxY - minY;
+                const margin = 10;
+
+                // Assuming CANVAS_SIZE is defined in your broader scope
+                const availableW = CANVAS_SIZE - margin * 2;
+                const availableH = CANVAS_SIZE - margin * 2;
+                const scale = Math.min(availableW / svgWidth, availableH / svgHeight);
+                const bboxCentreX = (minX + maxX) / 2;
+                const bboxCentreY = (minY + maxY) / 2;
+
+                let coordsWithMoves = [];
+
+                // Pass 2: GENERATE TURRET A COORDS (WITH GAP DETECTION)
+                paths.forEach(path => {
+                    const len = path.getTotalLength();
+                    const step = Math.max(1, Math.floor(len / density) || 1);
+
+                    let prevCanvasX = null;
+                    let prevCanvasY = null;
+
+                    for (let s = 0; s <= len; s += step) {
+                        let pt = path.getPointAtLength(s);
+                        let scaledX = (pt.x - bboxCentreX) * scale;
+                        let scaledY = (pt.y - bboxCentreY) * scale;
+                        let canvasX = Math.round(scaledX);
+                        let canvasY = Math.round(-scaledY);
+
+                        let lzrState = 1; // Default to ON (drawing)
+
+                        if (prevCanvasX === null) {
+                            // First point in a <path> tag -> move to start with laser OFF
+                            lzrState = 0;
+                        } else {
+                            // Check physical distance. If it's a massive jump, we crossed an invisible SVG gap.
+                            let dx = canvasX - prevCanvasX;
+                            let dy = canvasY - prevCanvasY;
+                            let dist = Math.sqrt(dx * dx + dy * dy);
+
+                            // Euclidean distance shouldn't exceed the scaled step length. 
+                            // We use 2.5x as a safe threshold to account for sharp curves.
+                            let expectedScaledStep = step * scale;
+                            if (dist > expectedScaledStep * 2.5) {
+                                lzrState = 0; // Turn laser OFF to jump the gap
+                            }
+                        }
+
+                        coordsWithMoves.push({ x: canvasX, y: canvasY, lzr: lzrState });
+
+                        prevCanvasX = canvasX;
+                        prevCanvasY = canvasY;
+                    }
+                });
+
+                if (coordsWithMoves.length === 0) return alert("No path data after processing.");
+
+                // Pass 3: GENERATE TURRET B COORDS (WITH PROPER STATE REVERSAL)
+                let coordsA = [...coordsWithMoves];
+                let coordsB = [];
+                const N = coordsA.length - 1;
+
+                for (let i = 0; i <= N; i++) {
+                    let origIndex = N - i;
+                    let lzrB = 0;
+
+                    if (i === 0) {
+                        // The very first move for Turret B is always travel (laser OFF)
+                        lzrB = 0;
+                    } else {
+                        // Turret B must inherit the laser state of the segment it's traversing backwards
+                        lzrB = coordsA[origIndex + 1].lzr;
+                    }
+
+                    coordsB.push({
+                        x: coordsA[origIndex].x,
+                        y: coordsA[origIndex].y,
+                        lzr: lzrB
+                    });
+                }
+
+                // Pass 4: COMPILE JOB STREAM
+                const total = coordsA.length;
+                jobStream = []; // Assuming jobStream is defined in your broader scope
+
+                for (let i = 0; i < total; i++) {
+                    let A = coordsA[i];
+                    let B = coordsB[i];
+                    jobStream.push(`S|${i}|${A.x},${A.y},${A.lzr}|${B.x},${B.y},${B.lzr}`);
+                }
+
+                // Ensure lasers explicitly turn off at the very end
+                let lastA = coordsA[total - 1];
+                let lastB = coordsB[total - 1];
+                jobStream.push(`S|${total}|${lastA.x},${lastA.y},0|${lastB.x},${lastB.y},0`);
+
+                // Final park/home command
+                jobStream.push(`S|${total + 1}|0,0,0|0,0,0`);
+
+                drawVectorPreview(coordsA); // Passing coordsA so you preview the cleaned up path
+                document.getElementById('statusMsg').innerText = `SVG ready (${jobStream.length} lines).`;
+            };
+
+            reader.readAsText(fileInput.files[0]);
+        }
+
+        const CHUNK_SIZE = 100;
+        const ACK_TIMEOUT_MS = 2000;
+        let ackTimer = null;
+        let lastChunkSent = null;  // the raw string sent, for retry
+
+        function clearAckTimer() {
+            if (ackTimer) { clearTimeout(ackTimer); ackTimer = null; }
+        }
+
+        function startAckTimer() {
+            clearAckTimer();
+            ackTimer = setTimeout(() => {
+                if (uploadPhase !== 'uploading' || !isStreaming) return;
+                if (streamIndex >= uploadTotal) {
+                    // Last chunk was sent but ACK never arrived. The device
+                    // should have processed it by now — send GO to start
+                    // drawing. If the device isn't READY yet (rare), GO is
+                    // ignored and we'll retry once more below.
+                    console.log("Last ACK lost, sending GO anyway");
+                    ws.send("GO");
+                    uploadPhase = 'drawing';
+                    document.getElementById('btnSend').innerText = "DRAWING...";
+                    document.getElementById('statusMsg').innerText = "Drawing… 0%";
+                    // Safety net: if GO was ignored (device not READY), retry
+                    // once more after a short delay.
+                    setTimeout(() => {
+                        if (uploadPhase === 'drawing') {
+                            console.log("Retrying GO");
+                            if (ws && ws.readyState === WebSocket.OPEN) ws.send("GO");
+                        }
+                    }, 1000);
+                    return;
+                }
+                console.warn(`ACK timeout, resending chunk from index ${streamIndex}`);
+                if (lastChunkSent !== null && ws && ws.readyState === WebSocket.OPEN) {
+                    ws.send(lastChunkSent);
+                    startAckTimer();  // re-arm for the retry
+                }
+            }, ACK_TIMEOUT_MS);
+        }
+
+        function startUpload() {
+            // Called after jobStream is built. Sends BEGIN|total; the ACK-driven
+            // loop in protocol.js handles sending chunks and GO.
+            if (!ws || ws.readyState !== WebSocket.OPEN) return alert("WebSocket not connected!");
+            if (!jobStream || jobStream.length === 0) return alert("No job stream built.");
+            uploadTotal = jobStream.length;
+            streamIndex = 0;
+            isStreaming = true;
+            uploadPhase = 'uploading';
+            document.getElementById('btnSend').innerText = "UPLOADING...";
+            document.getElementById('statusMsg').innerText = `Uploading… 0% (0/${uploadTotal})`;
+            console.log(`startUpload: total=${uploadTotal}, first line: ${jobStream[0]}, last line: ${jobStream[uploadTotal-1]}`);
+            ws.send("CLEAR");
+            ws.send(`BEGIN|${uploadTotal}`);
+            // Device replies ACK|0 -> protocol.js sends first chunk from seq 0.
+            // Start retry timer in case ACK|0 is lost
+            startAckTimer();
+        }
+
+        function convertFreehandToTextStream() {
+            if (drawHistory.length === 0) return alert("Nothing drawn yet!");
+
+            let originalCoords = drawHistory.map(cmd => {
+                let parts = cmd.split(' ');
+                let isG0 = parts[0] === 'G0';
+                let xVal = 0, yVal = 0;
+                parts.forEach(p => {
+                    if (p.startsWith('X')) xVal = parseInt(p.substring(1));
+                    if (p.startsWith('Y')) yVal = parseInt(p.substring(1));
+                });
+                return { x: xVal, y: yVal, lzr: isG0 ? 0 : 1 };
+            });
+
+            let coordsA = [...originalCoords];
+
+            // FIX APPLIED: Look back one point so Turret B doesn't drag laser lines while reversing
+            // let coordsB = [...originalCoords].reverse();
+            let coordsB = [...originalCoords]
+
+            jobStream = buildDualStream(coordsA, coordsB);
+            startUpload();
+        }
+
+        function startStreamJob() {
+            if (!ws || ws.readyState !== WebSocket.OPEN) return alert("WebSocket not connected!");
+
+            // ---- FREE DRAW ----
+            if (currentMode === 'draw') {
+                if (drawHistory.length === 0) return alert("Nothing drawn yet!");
+                convertFreehandToTextStream();   // This already sets jobStream + starts upload
+                return;
+            }
+
+            // ---- GENERATIVE / SVG ----
+            if (currentMode === 'generative' || currentMode === 'svg') {
+                if (!jobStream || jobStream.length === 0) return alert("Generate the toolpath first!");
+                startUpload();
+                return;
+            }
+
+            // ---- TEXT / IMAGE (raster) ----
+            try {
+                let coordsA = generateCoords(false);   // top-to-bottom
+                let coordsB = generateCoords(true);    // bottom-to-top
+
+                if (!coordsA.length || !coordsB.length) {
+                    alert("No coordinates generated. Check your input.");
+                    return;
+                }
+
+                // Convert {nx,ny,lzr} → {x,y,lzr} for buildDualStream
+                coordsA = coordsA.map(p => ({ x: p.nx, y: p.ny, lzr: p.lzr }));
+                coordsB = coordsB.map(p => ({ x: p.nx, y: p.ny, lzr: p.lzr }));
+
+                // Build the coordinated dual stream (handles simultaneous / delay)
+                jobStream = buildDualStream(coordsA, coordsB);
+                startUpload();
+            } catch (e) {
+                console.error("Error in startStreamJob:", e);
+                alert("Stream job failed. See console.");
+            }
+        }
+
+        function sendNextChunk() {
+            // Sends one CHUNK_SIZE-line chunk starting at streamIndex. Called by
+            // protocol.js on ACK|<next_expected>. The device ACKs after each
+            // chunk; when streamIndex reaches uploadTotal, protocol.js sends GO.
+            if (!isStreaming || uploadPhase !== 'uploading') return;
+
+            let chunk = [];
+            const startIdx = streamIndex;
+            for (let i = 0; i < CHUNK_SIZE && streamIndex < uploadTotal; i++, streamIndex++) {
+                chunk.push(jobStream[streamIndex]);
+            }
+
+            if (chunk.length > 0) {
+                lastChunkSent = chunk.join('\n');
+                console.log(`Sending chunk [${startIdx} → ${streamIndex - 1}] (${chunk.length} lines)`);
+                ws.send(lastChunkSent);
+                let pct = Math.round((streamIndex / uploadTotal) * 100);
+                document.getElementById('statusMsg').innerText = `Uploading… ${pct}% (${streamIndex}/${uploadTotal})`;
+                startAckTimer();  // re-arm: if no ACK within timeout, resend
+            }
+        }
+
+        function stopStream() {
+            isStreaming = false; jobStream = [];
+            uploadPhase = null; uploadTotal = 0;
+            if (ws && ws.readyState === WebSocket.OPEN) ws.send("CLEAR");
+            document.getElementById('btnSend').innerText = "STREAM JOB";
+            document.getElementById('statusMsg').innerText = "STOPPED.";
+        }
+
+        document.getElementById('dualMode').addEventListener('change', function () {
+            document.getElementById('delaySettings').style.display = this.value === 'delay' ? 'block' : 'none';
+        });
+
+        function buildDualStream(coordArrayA, coordArrayB) {
+            const mode = document.getElementById('dualMode').value;
+            const total = Math.max(coordArrayA.length, coordArrayB.length);
+
+            // Pad arrays to the same length with laser‑off rests at their final position
+            const padA = (arr, len) => {
+                const last = arr.length > 0 ? arr[arr.length - 1] : { x: 0, y: 0, lzr: 0 };
+                while (arr.length < len) arr.push({ x: last.x, y: last.y, lzr: 0 });
+            };
+            padA(coordArrayA, total);
+            padA(coordArrayB, total);
+
+            if (mode === 'delay') {
+                const delaySteps = parseInt(document.getElementById('delaySteps').value) || 200;
+                // Insert delay at the beginning of B's path: hold at (0,0) laser off
+                const holdPoint = { x: 0, y: 0, lzr: 0 };
+                for (let i = 0; i < delaySteps; i++) {
+                    coordArrayB.unshift(holdPoint);   // insert at front
+                }
+                // Extend A's end with its last position (laser off) so lengths match
+                const lastA = coordArrayA.length > 0 ? coordArrayA[coordArrayA.length - 1] : { x: 0, y: 0, lzr: 0 };
+                while (coordArrayA.length < coordArrayB.length) {
+                    coordArrayA.push({ x: lastA.x, y: lastA.y, lzr: 0 });
+                }
+            }
+
+            // Build the stream
+            const stream = [];
+            const len = Math.max(coordArrayA.length, coordArrayB.length);
+            for (let i = 0; i < len; i++) {
+                const A = coordArrayA[i] || { x: 0, y: 0, lzr: 0 };
+                const B = coordArrayB[i] || { x: 0, y: 0, lzr: 0 };
+                stream.push(`S|${i}|${A.x},${A.y},${A.lzr}|${B.x},${B.y},${B.lzr}`);
+            }
+            // Final parking
+            const lastA = coordArrayA[len - 1] || { x: 0, y: 0, lzr: 0 };
+            const lastB = coordArrayB[len - 1] || { x: 0, y: 0, lzr: 0 };
+            stream.push(`S|${len}|${lastA.x},${lastA.y},0|${lastB.x},${lastB.y},0`);
+            stream.push(`S|${len + 1}|0,0,0|0,0,0`);
+
+            return stream;
+        }
+
+        // --- WebSocket & Device Control ---
+        let ws, jobStream = [], streamIndex = 0, isStreaming = false;
+        let uploadTotal = 0, uploadPhase = null;  // null | 'uploading' | 'drawing'
+
+        function connectWS() {
+            ws = new WebSocket(`ws://${window.location.host}`);
+            ws.onopen = () => {
+                ws.binaryType = "arraybuffer";
+                document.getElementById('statusMsg').innerText = "WS Connected. Ready.";
+                document.getElementById('statusMsg').style.color = "#0f0";
+                // Request current config from ESP32 memory to populate UI
+                ws.send("GET_CFG");
+            };
+            ws.onclose = () => {
+                clearAckTimer();
+                isStreaming = false;
+                uploadPhase = null;
+                streamIndex = 0;
+                document.getElementById('btnSend').innerText = "STREAM JOB";
+                document.getElementById('statusMsg').innerText = "WS Disconnected. Reconnecting...";
+                document.getElementById('statusMsg').style.color = "red";
+                setTimeout(connectWS, 2000);
+            };
+            ws.onmessage = (e) => {
+                const data = e.data;
+                if (typeof data !== 'string') return;
+
+                // ===== ACK|<next_expected> : job upload flow control =====
+                // Device confirmed receipt up to (next_expected - 1) and wants
+                // the chunk starting at next_expected. Drive the upload loop.
+                // Ignore ACK|-1: that's the CLEAR reply, not an upload ACK.
+                if (data.startsWith("ACK|") && uploadPhase === 'uploading') {
+                    let nextExpected = parseInt(data.split("|")[1]);
+                    console.log(`ACK|${nextExpected}, streamIndex was ${streamIndex}, uploadTotal=${uploadTotal}`);
+                    if (nextExpected < 0) return;  // CLEAR's ACK|-1, not ours
+                    clearAckTimer();
+                    streamIndex = nextExpected;
+                    if (streamIndex >= uploadTotal) {
+                        // All uploaded — tell device to start drawing.
+                        console.log("Upload complete, sending GO");
+                        ws.send("GO");
+                        uploadPhase = 'drawing';
+                        document.getElementById('btnSend').innerText = "DRAWING...";
+                        document.getElementById('statusMsg').innerText = "Drawing… 0%";
+                    } else {
+                        sendNextChunk();
+                    }
+                    return;
+                }
+
+                // ===== NACK|<expected> : gap detected, backtrack =====
+                if (data.startsWith("NACK|") && uploadPhase === 'uploading') {
+                    let expected = parseInt(data.split("|")[1]);
+                    console.warn(`NACK: backtracking to ${expected}`);
+                    clearAckTimer();
+                    streamIndex = expected;
+                    sendNextChunk();
+                    return;
+                }
+
+                // ===== STAT|<state>|<n>|<total> : progress / completion =====
+                if (data.startsWith("STAT|")) {
+                    let parts = data.split("|");
+                    if (parts[1] === "ERROR") {
+                        document.getElementById('statusMsg').innerText = "Device error: " + (parts[2] || "unknown");
+                        document.getElementById('statusMsg').style.color = "red";
+                        isStreaming = false; uploadPhase = null;
+                        document.getElementById('btnSend').innerText = "STREAM JOB";
+                        return;
+                    }
+                    let n = parseInt(parts[2]), total = parseInt(parts[3]);
+                    let pct = total > 0 ? Math.round((n / total) * 100) : 0;
+                    if (parts[1] === "RUNNING" || parts[1] === "DONE") {
+                        document.getElementById('statusMsg').innerText = `Drawing… ${pct}% (${n}/${total})`;
+                        if (parts[1] === "DONE") {
+                            isStreaming = false; uploadPhase = null;
+                            document.getElementById('btnSend').innerText = "STREAM JOB";
+                            document.getElementById('statusMsg').innerText = "Job Complete.";
+                        }
+                    } else if (parts[1] === "LOADING") {
+                        document.getElementById('statusMsg').innerText = `Uploading… ${pct}% (${n}/${total})`;
+                    }
+                    return;
+                }
+
+                // ===== Legacy ACK|<seq> (non-upload backpressure from device) =====
+                if (data.startsWith("ACK|")) {
+                    // Not in upload phase — old-style "ready for more" signal.
+                    if (isStreaming) sendNextChunk();
+                    return;
+                }
+
+                // ===== Config from ESP32 =====
+                if (data.startsWith("CFG|")) {
+                    try {
+                        const config = JSON.parse(data.substring(4));
+                        ['A', 'B'].forEach(t => {
+                            ['up', 'down', 'right', 'left', 'scale_x_pos', 'scale_x_neg', 'scale_y_pos', 'scale_y_neg'].forEach(dir => {
+                                let el = document.getElementById(`cfg_${t}_${dir}`);
+                                if (el) {
+                                    let defaultVal = dir.startsWith('scale') ? 1.0 : 0.0;
+                                    el.value = (config[t] && config[t][dir] !== undefined) ? config[t][dir] : defaultVal;
+                                }
+                            });
+                        });
+                    } catch (err) {
+                        console.error("Failed to parse CFG:", err);
+                    }
+                    return;
+                }
+            };
+        }
+        connectWS();
+
+        // Send Skew config live update
+        function updateCfg(turret, direction, val) {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(`CAL|${turret}|${direction}|${val}`);
+            }
+        }
+
+        async function sendFast(cmd) { document.getElementById('manualGcode').value = cmd; await submitManual(); }
+        async function submitManual() {
+            const target = document.getElementById('manualTarget').value;
+            const gcode = document.getElementById('manualGcode').value;
+            if (!gcode.trim()) return;
+            if (ws && ws.readyState === WebSocket.OPEN) ws.send(`M|${target}:${gcode}`);
+            else fetch('/manual', { method: 'POST', body: `${target}:${gcode}` });
+        }
+
+        document.getElementById('speedInput').addEventListener('input', (e) => {
+            document.getElementById('speedVal').innerText = e.target.value;
+            if (ws && ws.readyState === WebSocket.OPEN) ws.send(`V|${e.target.value}`);
+        });
+    </script>
+</body>
+
+</html>

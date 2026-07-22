@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="utf-8">
+    <title>Wireless Dual-Laser Controller</title>
+    <style>
+<!--STYLE-->
+    </style>
+</head>
+
+<body>
+    <h2>WIRELESS DUAL-LASER MASTER</h2>
+    <div class="container">
+        <div class="panel panel-left">
+            <h3>1. Input Source</h3>
+            <select id="inputType" onchange="toggleInputMode()">
+                <option value="text">Text Engraving</option>
+                <option value="image">Image Raster</option>
+                <option value="draw">Free Draw</option>
+                <option value="generative">Generative Art</option>
+                <option value="svg">SVG Upload</option>
+                <option value="calibrate">Live Calibrate</option>
+            </select>
+            <div class="slider-group">
+                <label>Canvas Size (Max Grid): <span id="canvasSizeVal">261</span>px</label>
+                <input type="range" id="canvasSizeInput" min="101" max="501" step="2" value="261">
+            </div>
+
+            <div id="calibrateMode" style="display:none;">
+                <div style="background:#111; border:1px solid #050; padding:10px; font-size:0.9em; margin-bottom:10px;">
+                    <strong style="color:#0f0;">HOW TO CALIBRATE:</strong><br>
+                    1. Select Turret A or B in the Manual Console.<br>
+                    2. Click anywhere on the grid below to jog the laser directly to that spot.<br>
+                    3. Click <strong>SET ZERO (0,0)</strong> when aligned.
+                </div>
+            </div>
+            <div id="textMode">
+                <textarea id="textInput" placeholder="Type here...">GLOW</textarea>
+                <div class="slider-group">
+                    <label>Font Size: <span id="fontVal">40</span></label>
+                    <input type="range" id="fontSize" min="10" max="150" value="40">
+                </div>
+                <div class="slider-group">
+                    <label>Threshold: <span id="threshValT">128</span></label>
+                    <input type="range" id="thresholdT" min="1" max="255" value="128">
+                    <label class="checkbox-container">
+                        <input type="checkbox" id="invertOutputT"><strong>Invert (Negative)</strong>
+                    </label>
+                </div>
+            </div>
+            <div id="imageMode" style="display:none;">
+                <input type="file" id="imageLoader" accept="image/*">
+                <div class="slider-group">
+                    <label>Image Zoom: <span id="zoomVal">100</span>px</label>
+                    <input type="range" id="zoom" min="20" max="400" value="100">
+                </div>
+                <div class="slider-group">
+                    <label>Threshold: <span id="threshValI">128</span></label>
+                    <input type="range" id="thresholdI" min="1" max="255" value="128">
+                    <label class="checkbox-container">
+                        <input type="checkbox" id="invertOutputI"><strong>Invert (Negative)</strong>
+                    </label>
+                </div>
+            </div>
+            <div id="drawMode" style="display:none;">
+                <button onclick="clearGrid()">Clear Canvas</button>
+            </div>
+            <div id="generativeMode" style="display:none;">
+                <div class="slider-group">
+                    <label>Pattern</label>
+                    <select id="genPattern">
+                        <option value="spiral">Spiral</option>
+                        <option value="wave">Sine Wave</option>
+                        <option value="spirograph">Spirograph</option>
+                        <option value="guilloche">Guilloché</option>
+                        <option value="lissajous">Lissajous</option>
+                        <option value="epitrochoid">Epitrochoid</option>
+                        <option value="rose">Rose</option>
+                        <option value="butterfly">Butterfly</option>
+                        <option value="harmonograph">Harmonograph</option>
+                    </select>
+                </div>
+                <div class="slider-group">
+                    <label>Loops / Cycles: <span id="loopsVal">15</span></label>
+                    <input type="range" id="loopsSlider" min="2" max="40" value="15"
+                        oninput="document.getElementById('loopsVal').innerText=this.value">
+                </div>
+                <div class="slider-group">
+                    <label>Smoothness (points): <span id="pointsVal">1200</span></label>
+                    <input type="range" id="pointsSlider" min="200" max="3000" step="100" value="1200"
+                        oninput="document.getElementById('pointsVal').innerText=this.value">
+                </div>
+                <button onclick="generateStreamFromPattern()" class="btn-large">PREPARE JOB</button>
+                <p style="color:#888; font-size:0.8em; text-align:center;">Click to build the vector stream, then press
+                    STREAM JOB</p>
+            </div>
+
+            <div id="svgMode" style="display:none;">
+                <button onclick="debugStream()" style="margin-top:5px; background:#222;">🔍 Show First 20 Lines in
+                    Console</button>
+                <div class="slider-group">
+                    <label>Sampling Density: <span id="svgDensityVal">2000</span></label>
+                    <input type="range" id="svgDensity" min="200" max="5000" step="100" value="2000"
+                        oninput="document.getElementById('svgDensityVal').innerText=this.value">
+                </div>
+                <input type="file" id="svgLoader" accept=".svg">
+                <button onclick="loadSVGFile()" style="margin-top:10px;">Parse SVG &amp; Prepare</button>
+                <p style="color:#888; font-size:0.8em; text-align:center;">Upload an SVG file with &lt;path&gt; tags.
+                    Press STREAM JOB after parsing.</p>
+            </div>
+            <button onclick="resetPosition()" style="margin-top: 15px;">Recenter Artwork</button>
+        </div>
+
+        <div class="panel panel-mid">
+            <h3>2. Live Visualizer</h3>
+            <canvas id="sourceCanvas" style="display:none;"></canvas>
+            <canvas id="previewCanvas"></canvas>
+            <p style="font-size: 11px; color: #888; text-align: center;">Center = 0,0</p>
+        </div>
+
+        <div class="panel panel-right">
+            <h3>3. Wireless Execution</h3>
+            <div class="slider-group" style="border: none;">
+                <label>Motor Speed Interval: <span id="speedVal">2000</span> µs</label>
+                <input type="range" id="speedInput" min="1000" max="8000" step="100" value="2000">
+            </div>
+            <!-- ===== DUAL-TURRET COORDINATION MODE ===== -->
+            <div class="slider-group" style="border: none;">
+                <label>Dual Turret Mode:</label>
+                <select id="dualMode" style="width:100%;">
+                    <option value="simultaneous">Simultaneous (A↓ B↑)</option>
+                    <option value="delay">Delayed Follow (A then B)</option>
+                </select>
+            </div>
+            <div class="slider-group" id="delaySettings" style="display:none;">
+                <label>Delay for Turret B: <span id="delayStepsVal">200</span> steps</label>
+                <input type="range" id="delaySteps" min="20" max="800" step="20" value="200"
+                    oninput="document.getElementById('delayStepsVal').innerText=this.value">
+            </div>
+            <!-- ===== END OF DUAL-TURRET MODE ===== -->
+            <textarea id="gcodeOutput" class="code-output" placeholder="G-code will populate here..."
+                readonly></textarea>
+
+            <div style="display: flex; gap: 5px;">
+                <button id="btnSend" class="btn-large" onclick="startStreamJob()" style="flex: 2;">STREAM JOB</button>
+            </div>
+            <button onclick="stopStream()" style="color: #f00; border-color: #f00;">EMERGENCY STOP</button>
+            <p id="statusMsg"
+                style="text-align: center; font-weight: bold; margin-top: 5px; margin-bottom: 15px; color: #aaa;">
+                Connecting...</p>
+
+            <h3>4. Manual Console</h3>
+            <div style="display:flex; gap: 10px; margin-bottom: 10px;">
+                <select id="manualTarget" style="flex: 0.5;">
+                    <option value="A">Turret A</option>
+                    <option value="B">Turret B</option>
+                    <option value="BOTH">Both</option>
+                </select>
+                <input type="text" id="manualGcode" placeholder="G0 X50 Y50" style="flex:1; text-align: left;">
+                <button onclick="submitManual()" style="width: 80px; margin: 0;">SEND</button>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 5px;">
+                <button onclick="sendFast('M3')">LASER ON</button>
+                <button onclick="sendFast('M5')">LASER OFF</button>
+                <button onclick="calibrateSetZero()" style="color:#0ff; border-color:#0ff;">SET ZERO</button>
+                <button onclick="sendFast('UNLOCK')" style="color:#f00; border-color:#f00;">UNLOCK MOTOR</button>
+            </div>
+
+            <h3 style="margin-top: 20px;">5. Directional Hardware Skew</h3>
+            <p style="font-size: 0.75em; color: #888; text-align: center; margin:0;">Value = "Drift steps per 100 units
+                of travel"</p>
+            <div class="calib-grid">
+                <div class="calib-box">
+                    <h4>TURRET A (TOP)</h4>
+                    <div class="calib-row"><span>UP (+Y) Shift X:</span> <input type="number" step="0.5" id="cfg_A_up"
+                            onchange="updateCfg('A','up',this.value)"></div>
+                    <div class="calib-row"><span>DN (-Y) Shift X:</span> <input type="number" step="0.5" id="cfg_A_down"
+                            onchange="updateCfg('A','down',this.value)"></div>
+                    <div class="calib-row"><span>RT (+X) Shift Y:</span> <input type="number" step="0.5"
+                            id="cfg_A_right" onchange="updateCfg('A','right',this.value)"></div>
+                    <div class="calib-row"><span>LF (-X) Shift Y:</span> <input type="number" step="0.5" id="cfg_A_left"
+                            onchange="updateCfg('A','left',this.value)"></div>
+                    <!-- NEW per-direction scale factors -->
+                    <div class="calib-row"><span>Scale X (+):</span> <input type="number" step="0.01"
+                            id="cfg_A_scale_x_pos" onchange="updateCfg('A','scale_x_pos',this.value)"></div>
+                    <div class="calib-row"><span>Scale X (-):</span> <input type="number" step="0.01"
+                            id="cfg_A_scale_x_neg" onchange="updateCfg('A','scale_x_neg',this.value)"></div>
+                    <div class="calib-row"><span>Scale Y (+):</span> <input type="number" step="0.01"
+                            id="cfg_A_scale_y_pos" onchange="updateCfg('A','scale_y_pos',this.value)"></div>
+                    <div class="calib-row"><span>Scale Y (-):</span> <input type="number" step="0.01"
+                            id="cfg_A_scale_y_neg" onchange="updateCfg('A','scale_y_neg',this.value)"></div>
+                </div>
+                <div class="calib-box">
+                    <h4>TURRET B (BOT)</h4>
+                    <div class="calib-row"><span>UP (+Y) Shift X:</span> <input type="number" step="0.5" id="cfg_B_up"
+                            onchange="updateCfg('B','up',this.value)"></div>
+                    <div class="calib-row"><span>DN (-Y) Shift X:</span> <input type="number" step="0.5" id="cfg_B_down"
+                            onchange="updateCfg('B','down',this.value)"></div>
+                    <div class="calib-row"><span>RT (+X) Shift Y:</span> <input type="number" step="0.5"
+                            id="cfg_B_right" onchange="updateCfg('B','right',this.value)"></div>
+                    <div class="calib-row"><span>LF (-X) Shift Y:</span> <input type="number" step="0.5" id="cfg_B_left"
+                            onchange="updateCfg('B','left',this.value)"></div>
+                    <!-- NEW per-direction scale factors -->
+                    <div class="calib-row"><span>Scale X (+):</span> <input type="number" step="0.01"
+                            id="cfg_B_scale_x_pos" onchange="updateCfg('B','scale_x_pos',this.value)"></div>
+                    <div class="calib-row"><span>Scale X (-):</span> <input type="number" step="0.01"
+                            id="cfg_B_scale_x_neg" onchange="updateCfg('B','scale_x_neg',this.value)"></div>
+                    <div class="calib-row"><span>Scale Y (+):</span> <input type="number" step="0.01"
+                            id="cfg_B_scale_y_pos" onchange="updateCfg('B','scale_y_pos',this.value)"></div>
+                    <div class="calib-row"><span>Scale Y (-):</span> <input type="number" step="0.01"
+                            id="cfg_B_scale_y_neg" onchange="updateCfg('B','scale_y_neg',this.value)"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+<!--SCRIPT-->
+    </script>
+</body>
+
+</html>
