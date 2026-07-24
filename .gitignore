@@ -1,3 +1,10 @@
+# Hidden files/directories — never commit
+.*
+!.gitignore
+
+# Project-specific internal docs (not for public repo)
+AGENTS.md
+
 # WiFi credentials — NEVER commit
 netconf.py
 
