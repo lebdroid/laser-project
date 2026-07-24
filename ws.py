@@ -5,6 +5,16 @@ import time
 import state
 import config_store
 import job
+import led
+
+
+class _EOF:
+    pass
+
+
+# Sentinel: returned by read_ws_frame when the TCP connection is closed.
+# Distinguished from None (which means "no data yet, keep waiting").
+EOF = _EOF()
 
 
 def safe_parse_coord(line, key):
@@ -32,6 +42,9 @@ def send_ws_frame(conn, text):
     elif length < 65536:
         header.append(126)
         header.extend(struct.pack(">H", length))
+    else:
+        header.append(127)
+        header.extend(struct.pack(">Q", length))
     frame = bytes(header) + payload
     try:
         total = 0
@@ -66,13 +79,15 @@ def _recv_exact(conn, n):
         except:
             return None
         if not chunk:
-            return None  # clean EOF / peer closed
+            return EOF  # connection closed (TCP FIN)
         buf += chunk
     return buf
 
 def read_ws_frame(conn):
     try:
         header = _recv_exact(conn, 2)
+        if header is EOF:
+            return EOF
         if header is None:
             return None
         b1, b2 = header[0], header[1]
@@ -81,20 +96,28 @@ def read_ws_frame(conn):
         
         if length == 126:
             ext = _recv_exact(conn, 2)
+            if ext is EOF:
+                return EOF
             if ext is None:
                 return None
             length = struct.unpack(">H", ext)[0]
         elif length == 127:
             ext = _recv_exact(conn, 8)
+            if ext is EOF:
+                return EOF
             if ext is None:
                 return None
             length = struct.unpack(">Q", ext)[0]
             
         mask = _recv_exact(conn, 4) if masked else None
+        if masked and mask is EOF:
+            return EOF
         if masked and mask is None:
             return None
             
         payload = _recv_exact(conn, length)
+        if payload is EOF:
+            return EOF
         if payload is None:
             return None
         
@@ -113,7 +136,12 @@ def handle_frame(frame, conn, turrets):
     # should_break: True = break the WS loop (socket error).
 
     if frame.startswith("V|"):
-        state.STEP_INTERVAL = int(frame.split('|')[1])
+        try:
+            v = int(frame.split('|')[1])
+            if 200 <= v <= 100000:
+                state.STEP_INTERVAL = v
+        except:
+            pass
         return (None, False)
 
     elif frame.startswith("CAL|"):
@@ -138,9 +166,12 @@ def handle_frame(frame, conn, turrets):
         except:
             return (None, False)
         print(f"[BEGIN] total={total}")
+        if job.status()[0] == job.DONE:
+            job.clear()
         ok = job.begin(total)
         if ok:
             state.last_received_seq = -1
+            led.set_state("loading")
             print(f"[BEGIN] OK, sending ACK|0")
             send_ws_frame(conn, "ACK|0")
             return (None, False)
@@ -152,7 +183,15 @@ def handle_frame(frame, conn, turrets):
     elif frame == "GO":
         print(f"[GO] job state={job.status()[0]}")
         ok = job.go()
+        if ok:
+            led.set_state("running")
         print(f"[GO] result={ok}, job state={job.status()[0]}")
+        return (None, False)
+
+    elif frame == "REPEAT":
+        ok = job.repeat()
+        if ok:
+            led.set_state("running")
         return (None, False)
 
     elif frame.startswith("M|"):
@@ -190,9 +229,11 @@ def handle_frame(frame, conn, turrets):
                     t.queue = []
                     t.lock.release()
                 elif "UNLOCK" in g:
+                    job.clear()
                     t.lock.acquire()
                     t.is_moving = False
                     t.queue = []
+                    t._release_requested = True
                     t.lock.release()
                     t.release_motors()
         except:
@@ -236,6 +277,7 @@ def handle_frame(frame, conn, turrets):
 
     elif frame == "CLEAR":
         job.clear()
+        led.set_state("connected")
         turrets["A"].lock.acquire()
         turrets["A"].queue = []
         turrets["A"].is_moving = False

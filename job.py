@@ -128,24 +128,28 @@ def go():
 
 
 def next_move(turret_key):
-    # Called from the main stepping loop when RUNNING.
-    # Returns (x, y, laser) and advances that turret's pointer, or None if
-    # this turret's buffer is exhausted. Each turret advances independently --
-    # they may be at different indices if one finishes its moves faster.
     if _state != RUNNING:
         return None
     if turret_key == "A":
-        if _idx_a >= _total:
+        buf = _buf_a
+        if buf is None or _idx_a >= _total:
             return None
         base = _idx_a * 3
-        mv = (_buf_a[base], _buf_a[base + 1], _buf_a[base + 2])
+        try:
+            mv = (buf[base], buf[base + 1], buf[base + 2])
+        except IndexError:
+            return None
         _advance_a()
         return mv
     elif turret_key == "B":
-        if _idx_b >= _total:
+        buf = _buf_b
+        if buf is None or _idx_b >= _total:
             return None
         base = _idx_b * 3
-        mv = (_buf_b[base], _buf_b[base + 1], _buf_b[base + 2])
+        try:
+            mv = (buf[base], buf[base + 1], buf[base + 2])
+        except IndexError:
+            return None
         _advance_b()
         return mv
     return None
@@ -183,6 +187,19 @@ def finish():
     # Called by the main loop to flip RUNNING -> DONE.
     if _state == RUNNING:
         _set_state(DONE)
+
+
+def repeat():
+    # Re-run the last completed job from its existing PSRAM buffer without
+    # re-uploading. Only valid from DONE (buffers still held until a new
+    # BEGIN or CLEAR frees them).
+    global _idx_a, _idx_b
+    if _state != DONE:
+        return False
+    _idx_a = 0
+    _idx_b = 0
+    _set_state(RUNNING)
+    return True
 
 
 def clear():

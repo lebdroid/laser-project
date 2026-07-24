@@ -37,7 +37,8 @@ class Turret:
         self.queue = []
         # self.max_queue = 300
         self.stuck_counter = 0
-        self.stuck_limit = 2000
+        self.stuck_limit = 100000
+        self._release_requested = False
         self.release_motors()
             
     def set_target(self, target_x, target_y, laser_state):
@@ -108,6 +109,12 @@ class Turret:
         self.motors_released = True
 
     def update(self, next_move=None):
+        if self._release_requested:
+            self.release_motors()
+            self._release_requested = False
+            self.is_moving = False
+            return
+
         if not self.is_moving:
             self.stuck_counter = 0          # reset watchdog
             nxt = None
@@ -128,22 +135,26 @@ class Turret:
             print(f"!! {self.name} STUCK – watchdog fired, clearing queue")
             self.is_moving = False
             self.release_motors()
-            # safely clear the queue
             if self.lock.acquire(True):
                 self.queue = []
                 self.lock.release()
             return
 
+        prev_x, prev_y = self.x, self.y
         e2 = self.err
         if e2 > -self.dx and self.x != self.tx:
             self.err -= self.dy
             self.x += self.sx
             self.px = self.step_motor(self.pan, self.px, self.sx)
-            
+
         if e2 < self.dy and self.y != self.ty:
             self.err += self.dx
             self.y += self.sy
             self.py = self.step_motor(self.tilt, self.py, self.sy)
+
+        # Only count as stuck if no progress was actually made this tick.
+        if self.x != prev_x or self.y != prev_y:
+            self.stuck_counter = 0
             
         if self.x == self.tx and self.y == self.ty:
             self.is_moving = False

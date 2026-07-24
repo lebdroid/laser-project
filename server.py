@@ -6,7 +6,8 @@ import hashlib
 
 import state
 import job
-from ws import send_ws_frame, read_ws_frame, handle_frame
+import led
+from ws import send_ws_frame, read_ws_frame, handle_frame, EOF
 from netconf import SSID, PASSWORD
 
 
@@ -20,7 +21,7 @@ def web_server_thread(turrets):
     s = socket.socket()
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     s.bind(('0.0.0.0', 80))
-    s.listen(1)
+    s.listen(5)
 
     while True:
         conn = None
@@ -51,9 +52,11 @@ def web_server_thread(turrets):
                     f"Sec-WebSocket-Accept: {resp_key}\r\n\r\n".encode()
                 )
                 conn.settimeout(0.01)
-                waiting_for_data = False 
+                led.set_ws_connected(True)
+                waiting_for_data = False
                 last_stat = 0     # time of last STAT|RUNNING send (ms)
-                
+                done_sent = False
+
                 # ---------- INITIAL ACK REMOVED ----------
                 # (It caused duplicate chunk 0→3)
 
@@ -74,14 +77,14 @@ def web_server_thread(turrets):
 
                         ACK_THRESHOLD = 50
                         if len_a < ACK_THRESHOLD and len_b < ACK_THRESHOLD and not waiting_for_data:
-                            try:
-                                send_ws_frame(conn, f"ACK|{state.last_received_seq}")
+                            if send_ws_frame(conn, f"ACK|{state.last_received_seq}"):
                                 waiting_for_data = True
-                            except:
+                            else:
                                 break
 
                     # Best-effort progress during RUNNING (every ~1s of motion).
                     elif job_st == job.RUNNING:
+                        done_sent = False  # reset so the next DONE re-announces
                         now = time.ticks_ms()
                         if time.ticks_diff(now, last_stat) > 1000:
                             st, n, total = job.status()
@@ -92,15 +95,19 @@ def web_server_thread(turrets):
                             last_stat = now
 
                     # When the job flips to DONE, announce it once.
+                    # Buffers stay allocated so REPEAT can re-run without uploading.
                     elif job_st == job.DONE:
-                        st, n, total = job.status()
-                        try:
-                            send_ws_frame(conn, f"STAT|{st}|{n}|{total}")
-                        except:
-                            pass
-                        job.clear()  # back to IDLE so we don't re-send
+                        if not done_sent:
+                            st, n, total = job.status()
+                            try:
+                                send_ws_frame(conn, f"STAT|{st}|{n}|{total}")
+                            except:
+                                pass
+                            done_sent = True
 
                     frame = read_ws_frame(conn)
+                    if frame is EOF:
+                        break
                     if frame is None:
                         time.sleep_ms(5)
                         continue
@@ -124,6 +131,7 @@ def web_server_thread(turrets):
                     conn.close()
                 except:
                     pass
+                led.set_ws_connected(False)
             else:
                 conn.send("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n".encode())
                 try:
@@ -142,3 +150,4 @@ def web_server_thread(turrets):
                     conn.close()
                 except:
                     pass
+            led.set_ws_connected(False)

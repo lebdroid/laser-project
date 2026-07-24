@@ -1,4 +1,5 @@
 import json
+import os
 
 
 DEFAULT_CONFIG = {
@@ -13,14 +14,21 @@ DEFAULT_CONFIG = {
 def load_config():
     try:
         with open('config.json', 'r') as f:
-            return json.load(f)
+            loaded = json.load(f)
+        out = {}
+        for k, v in DEFAULT_CONFIG.items():
+            out[k] = dict(v)
+            if k in loaded:
+                out[k].update(loaded[k])
+        return out
     except:
         return DEFAULT_CONFIG
 
 def save_config(config_data):
     try:
-        with open('config.json', 'w') as f:
+        with open('config.json.tmp', 'w') as f:
             json.dump(config_data, f)
+        os.rename('config.json.tmp', 'config.json')
     except Exception as e:
         print("Failed to save config:", e)
 

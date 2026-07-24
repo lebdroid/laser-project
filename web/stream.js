@@ -48,6 +48,7 @@
             streamIndex = 0;
             isStreaming = true;
             uploadPhase = 'uploading';
+            document.getElementById('btnRepeat').style.display = 'none';
             document.getElementById('btnSend').innerText = "UPLOADING...";
             document.getElementById('statusMsg').innerText = `Uploading… 0% (0/${uploadTotal})`;
             console.log(`startUpload: total=${uploadTotal}, first line: ${jobStream[0]}, last line: ${jobStream[uploadTotal-1]}`);
@@ -150,6 +151,7 @@
             if (ws && ws.readyState === WebSocket.OPEN) ws.send("CLEAR");
             document.getElementById('btnSend').innerText = "STREAM JOB";
             document.getElementById('statusMsg').innerText = "STOPPED.";
+            document.getElementById('btnRepeat').style.display = 'none';
         }
 
         document.getElementById('dualMode').addEventListener('change', function () {

@@ -4,6 +4,7 @@ import _thread
 import config_store
 import state
 import job
+import led
 from turret import Turret
 from server import web_server_thread
 
@@ -19,6 +20,8 @@ turret_B = Turret("Bottom", [9, 10, 11, 12], [42, 41, 40, 39], 14, "B", lock_B)
 
 turrets = {"A": turret_A, "B": turret_B}
 
+led.init()
+
 # Start the web server in a separate thread
 _thread.start_new_thread(web_server_thread, (turrets,))
 
@@ -28,23 +31,28 @@ _thread.start_new_thread(web_server_thread, (turrets,))
 # advances its own buffer index, so they run independently -- buildDualStream in
 # the client already pads both arrays to equal length so they finish together.
 while True:
-    if job.is_running():
-        if turret_A.is_moving:
+    try:
+        if job.is_running():
+            if turret_A.is_moving:
+                turret_A.update()
+            else:
+                mv = job.next_move("A")
+                if mv is not None:
+                    turret_A.update(mv)
+            if turret_B.is_moving:
+                turret_B.update()
+            else:
+                mv = job.next_move("B")
+                if mv is not None:
+                    turret_B.update(mv)
+            # Only flip to DONE when both turrets are idle and all moves consumed.
+            if not turret_A.is_moving and not turret_B.is_moving and job.check_done():
+                job.finish()
+                led.set_state("done")
+        else:
             turret_A.update()
-        else:
-            mv = job.next_move("A")
-            if mv is not None:
-                turret_A.update(mv)
-        if turret_B.is_moving:
             turret_B.update()
-        else:
-            mv = job.next_move("B")
-            if mv is not None:
-                turret_B.update(mv)
-        # Only flip to DONE when both turrets are idle and all moves consumed.
-        if not turret_A.is_moving and not turret_B.is_moving and job.check_done():
-            job.finish()
-    else:
-        turret_A.update()
-        turret_B.update()
+    except Exception as e:
+        print("[main] step error:", e)
+    led.update()
     time.sleep_us(state.STEP_INTERVAL)

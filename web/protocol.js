@@ -19,6 +19,7 @@
                 document.getElementById('btnSend').innerText = "STREAM JOB";
                 document.getElementById('statusMsg').innerText = "WS Disconnected. Reconnecting...";
                 document.getElementById('statusMsg').style.color = "red";
+                document.getElementById('btnRepeat').style.display = 'none';
                 setTimeout(connectWS, 2000);
             };
             ws.onmessage = (e) => {
@@ -76,6 +77,7 @@
                             isStreaming = false; uploadPhase = null;
                             document.getElementById('btnSend').innerText = "STREAM JOB";
                             document.getElementById('statusMsg').innerText = "Job Complete.";
+                            document.getElementById('btnRepeat').style.display = '';
                         }
                     } else if (parts[1] === "LOADING") {
                         document.getElementById('statusMsg').innerText = `Uploading… ${pct}% (${n}/${total})`;
@@ -132,3 +134,14 @@
             document.getElementById('speedVal').innerText = e.target.value;
             if (ws && ws.readyState === WebSocket.OPEN) ws.send(`V|${e.target.value}`);
         });
+
+        function repeatJob() {
+            if (!ws || ws.readyState !== WebSocket.OPEN) return;
+            isStreaming = true;
+            uploadPhase = 'drawing';
+            document.getElementById('btnRepeat').style.display = 'none';
+            document.getElementById('btnSend').innerText = "DRAWING...";
+            document.getElementById('statusMsg').innerText = "Repeating last job… 0%";
+            document.getElementById('statusMsg').style.color = "#0f0";
+            ws.send("REPEAT");
+        }

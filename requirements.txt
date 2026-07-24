@@ -1,0 +1,2 @@
+mpremote>=1.20.0
+esptool>=4.6.0
