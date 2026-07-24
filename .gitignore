@@ -5,6 +5,9 @@
 # Project-specific internal docs (not for public repo)
 AGENTS.md
 
+# OpenCode config (local tooling, not for public repo)
+opencode.json
+
 # WiFi credentials — NEVER commit
 netconf.py
 
