@@ -11,6 +11,22 @@ RAINBOW_SPEED = 3  # update hue every N main-loop ticks
 
 LED_PIN = 48  # ESP32-S3-DevKitC-1 built-in RGB LED
 
+_brightness = 0.2  # Set from 0.0 (off) to 1.0 (max brightness)
+_mode = "auto"     # "auto" (state-driven), "off", "rainbow"
+
+
+def set_brightness(level):
+    global _brightness, _last_rendered
+    _brightness = max(0.0, min(1.0, level))
+    _last_rendered = None  # Force a re-render on the next update()
+
+
+def set_mode(mode):
+    global _mode, _last_rendered
+    if mode in ("auto", "off", "rainbow"):
+        _mode = mode
+        _last_rendered = None  # Force re-render
+
 
 def init(pin=LED_PIN):
     global _np
@@ -28,6 +44,11 @@ def set_ws_connected(connected):
     if connected:
         set_state("connected")
     else:
+        # On disconnect, always revert to auto + red safety indicator
+        # regardless of the user's manual override.
+        global _mode
+        _mode = "auto"
+        _last_rendered = None
         set_state("disconnected")
 
 
@@ -39,13 +60,31 @@ def set_state(state):
 def update():
     global _rainbow_hue, _last_rendered
 
+    # "off" mode: always dark, skip all state logic
+    if _mode == "off":
+        if _last_rendered != "off":
+            _last_rendered = "off"
+            _set_pixels((0, 0, 0))
+        return
+
+    # "rainbow" mode: always cycle, ignore state-driven colors
+    if _mode == "rainbow":
+        _rainbow_hue = (_rainbow_hue + 1) % 360
+        if _rainbow_hue % RAINBOW_SPEED == 0:
+            key = ("rainbow", _rainbow_hue)
+            if key != _last_rendered:
+                _last_rendered = key
+                _set_pixels(_hsv_to_rgb(_rainbow_hue, 1.0, 1.0))
+        return
+
+    # "auto" mode: state-driven colors (existing behavior)
     if _state == "loading":
         _rainbow_hue = (_rainbow_hue + 1) % 360
         if _rainbow_hue % RAINBOW_SPEED == 0:
             key = ("loading", _rainbow_hue)
             if key != _last_rendered:
                 _last_rendered = key
-                _set_pixels(_hsv_to_rgb(_rainbow_hue, 1.0, 0.3))
+                _set_pixels(_hsv_to_rgb(_rainbow_hue, 1.0, 1.0))
         return
 
     key = _state
@@ -68,7 +107,12 @@ def _set_pixels(color):
     if _np is None:
         return
     try:
-        _np[0] = color
+        # Scale the R, G, B values by the global brightness factor
+        r = int(color[0] * _brightness)
+        g = int(color[1] * _brightness)
+        b = int(color[2] * _brightness)
+
+        _np[0] = (r, g, b)
         _np.write()
     except Exception as e:
         print(f"[LED] write failed: {e}")

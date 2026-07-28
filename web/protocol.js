@@ -10,6 +10,8 @@
                 document.getElementById('statusMsg').style.color = "#0f0";
                 // Request current config from ESP32 memory to populate UI
                 ws.send("GET_CFG");
+                // Resend LED settings so the device matches the UI after reconnect
+                sendLedSettings();
             };
             ws.onclose = () => {
                 clearAckTimer();
@@ -144,4 +146,11 @@
             document.getElementById('statusMsg').innerText = "Repeating last job… 0%";
             document.getElementById('statusMsg').style.color = "#0f0";
             ws.send("REPEAT");
+        }
+
+        function sendLedSettings() {
+            if (!ws || ws.readyState !== WebSocket.OPEN) return;
+            const mode = document.getElementById('ledMode').value;
+            const bright = parseInt(document.getElementById('ledBrightness').value);
+            ws.send(`LED|${mode}|${bright}`);
         }

@@ -57,7 +57,6 @@
             image-rendering: pixelated;
             width: 100%;
             max-width: 600px;
-            aspect-ratio: 1;
             cursor: grab;
             box-shadow: 0 0 15px #0f04;
         }
@@ -224,8 +223,12 @@
                 <option value="calibrate">Live Calibrate</option>
             </select>
             <div class="slider-group">
-                <label>Canvas Size (Max Grid): <span id="canvasSizeVal">261</span>px</label>
-                <input type="range" id="canvasSizeInput" min="101" max="501" step="2" value="261">
+                <label>Canvas Width: <span id="canvasWidthVal">261</span>px</label>
+                <input type="range" id="canvasWidthInput" min="101" max="501" step="2" value="261">
+            </div>
+            <div class="slider-group">
+                <label>Canvas Height: <span id="canvasHeightVal">261</span>px</label>
+                <input type="range" id="canvasHeightInput" min="101" max="501" step="2" value="261">
             </div>
 
             <div id="calibrateMode" style="display:none;">
@@ -254,10 +257,19 @@
                 <input type="file" id="imageLoader" accept="image/*">
                 <div class="slider-group">
                     <label>Image Zoom: <span id="zoomVal">100</span>px</label>
-                    <input type="range" id="zoom" min="20" max="400" value="100">
+                    <input type="range" id="zoom" min="20" max="800" value="100">
                 </div>
                 <div class="slider-group">
-                    <label>Threshold: <span id="threshValI">128</span></label>
+                    <label>Dithering:</label>
+                    <select id="ditherMode" style="width:100%;">
+                        <option value="threshold">Threshold (binary)</option>
+                        <option value="bayer4">Bayer 4x4 (crosshatch)</option>
+                        <option value="bluenoise">Blue noise (film grain)</option>
+                        <option value="floydsteinberg">Floyd-Steinberg (error diffusion)</option>
+                    </select>
+                </div>
+                <div class="slider-group">
+                    <label id="threshLabelI">Threshold: <span id="threshValI">128</span></label>
                     <input type="range" id="thresholdI" min="1" max="255" value="128">
                     <label class="checkbox-container">
                         <input type="checkbox" id="invertOutputI"><strong>Invert (Negative)</strong>
@@ -265,7 +277,6 @@
                 </div>
             </div>
             <div id="drawMode" style="display:none;">
-                <button onclick="clearGrid()">Clear Canvas</button>
             </div>
             <div id="generativeMode" style="display:none;">
                 <div class="slider-group">
@@ -310,7 +321,10 @@
                 <p style="color:#888; font-size:0.8em; text-align:center;">Upload an SVG file with &lt;path&gt; tags.
                     Press STREAM JOB after parsing.</p>
             </div>
-            <button onclick="resetPosition()" style="margin-top: 15px;">Recenter Artwork</button>
+            <div style="display: flex; gap: 5px; margin-top: 15px;">
+                <button onclick="resetPosition()" style="flex: 1;">Recenter Artwork</button>
+                <button onclick="clearGrid()" style="flex: 1; color: #f00; border-color: #f00;">Clear Canvas</button>
+            </div>
         </div>
 
         <div class="panel panel-mid">
@@ -345,6 +359,11 @@
 
             <div style="display: flex; gap: 5px;">
                 <button id="btnSend" class="btn-large" onclick="startStreamJob()" style="flex: 2;">STREAM JOB</button>
+            </div>
+            <div style="display: flex; gap: 5px;">
+                <button onclick="saveJob()" style="flex: 1;">SAVE JOB</button>
+                <button onclick="document.getElementById('jobFileInput').click()" style="flex: 1;">LOAD JOB</button>
+                <input type="file" id="jobFileInput" accept=".laserjob,.json" style="display:none;" onchange="loadJob(this.files[0])">
             </div>
             <button onclick="stopStream()" style="color: #f00; border-color: #f00;">EMERGENCY STOP</button>
             <button id="btnRepeat" onclick="repeatJob()" style="display:none;">REPEAT LAST JOB</button>
@@ -414,19 +433,445 @@
                             id="cfg_B_scale_y_neg" onchange="updateCfg('B','scale_y_neg',this.value)"></div>
                 </div>
             </div>
+
+            <h3 style="margin-top: 20px;">6. LED Status</h3>
+            <div class="slider-group">
+                <label>Mode:</label>
+                <select id="ledMode" onchange="sendLedSettings()">
+                    <option value="auto">Auto (state-driven)</option>
+                    <option value="off">Off</option>
+                    <option value="rainbow">Rainbow (always cycling)</option>
+                </select>
+            </div>
+            <div class="slider-group">
+                <label>Brightness: <span id="ledBrightVal">20</span>%</label>
+                <input type="range" id="ledBrightness" min="0" max="100" value="20"
+                    oninput="document.getElementById('ledBrightVal').innerText=this.value"
+                    onchange="sendLedSettings()">
+            </div>
         </div>
     </div>
 
     <script>
+const SVG_WORKER_CODE = `// SVG path sampler with arc-length LUT — runs in Web Workers.
+// Receives { paths: [{d, transform}], density }
+// Returns { groups: [perSubpathGroup, ...], totalLens: [perPathLen, ...] }
+//   - groups: array of subpath-point-arrays (split at each M command)
+//   - totalLens: total arc length per d-string (for gap detection in main thread)
+//
+// Fixes in this version:
+//   1. Relative commands converted to absolute BEFORE transform (Bug 2)
+//   2. Path points split into per-subpath groups at each M (Bug 3)
+//   3. Worker never skips empty paths — always pushes a group to preserve
+//      index alignment with the caller's chunkIndices (Bug 4)
+//   4. Returns totalLens so main thread uses step*scale (matching DOM) (Bug 1)
+//
+// Known limitations (Inkscape bitmap-trace SVGs are unaffected):
+//   5. H/V commands only correct for translate/scale transforms; rotate is
+//      approximate (endpoint only, rotation not applied to the axis). H/V are
+//      rare in Inkscape bitmap traces (they use M/C/L/Z).
+//   6. Arc transforms only adjust the endpoint; radii/rotation not
+//      transformed. Arcs with transforms are rare in Inkscape bitmap traces.
+
+var self = self || globalThis;
+try {
+    var _wt = require('worker_threads');
+    if (_wt.parentPort) {
+        self.postMessage = function (msg) { _wt.parentPort.postMessage(msg); };
+        _wt.parentPort.on('message', function (msg) {
+            if (self.onmessage) self.onmessage({ data: msg });
+        });
+    }
+} catch (e) {}
+
+self.onmessage = function (e) {
+    var paths = e.data.paths;
+    var density = e.data.density || 2000;
+    try {
+        var groups = [];
+        var totalLens = [];
+        for (var i = 0; i < paths.length; i++) {
+            var result = samplePath(paths[i].d, density, paths[i].transform);
+            // ALWAYS push — even if the group array is empty ([]). Skipping
+            // shifts all subsequent paths into wrong indices (Bug 4).
+            groups.push(result.groups);
+            totalLens.push(result.totalLen);
+        }
+        self.postMessage({ groups: groups, totalLens: totalLens });
+    } catch (err) {
+        self.postMessage({ error: err.message });
+    }
+};
+
+// ===== Apply 2D affine transform [a,b,c,d,e,f] to a point =====
+function txPt(t, x, y) {
+    if (!t) return { x: x, y: y };
+    return { x: t[0]*x + t[2]*y + t[4], y: t[1]*x + t[3]*y + t[5] };
+}
+
+// ===== Parse d-string: convert all relative to absolute, then transform =====
+// First pass: tokenize and convert all commands to absolute (track position).
+// Second pass: apply the transform matrix to every absolute coordinate pair.
+// This way BOTH absolute and relative commands get the transform (Bug 2).
+
+function parseAndTransform(d, transform) {
+    var tokens = d.match(/[a-zA-Z]|[-+]?(?:\\d*\\.)?\\d+(?:[eE][-+]?\\d+)?/g);
+    if (!tokens) return [];
+    var PARAMS = { M:2, L:2, H:1, V:1, C:6, S:4, Q:4, T:2, A:7, Z:0 };
+    var raw = [], lastCmd = "", i = 0;
+    while (i < tokens.length) {
+        var token = tokens[i], cmd;
+        if (/^[a-zA-Z]$/.test(token)) { cmd = token; lastCmd = cmd; i++; }
+        else {
+            if (!lastCmd) { i++; continue; }
+            cmd = lastCmd;
+            if (cmd === "M") cmd = "L"; else if (cmd === "m") cmd = "l";
+        }
+        var upper = cmd.toUpperCase();
+        var pc = PARAMS[upper];
+        if (pc === undefined) { i++; continue; }
+        if (upper === "Z") { raw.push({ cmd: cmd, params: [] }); continue; }
+        var params = [], need = pc;
+        while (need > 0 && i < tokens.length) {
+            var t = tokens[i];
+            if (/^[a-zA-Z]$/.test(t)) break;
+            params.push(parseFloat(t)); need--; i++;
+        }
+        if (params.length === pc) raw.push({ cmd: cmd, params: params });
+    }
+    if (raw.length === 0) return [];
+
+    // ---- Pass 1: convert everything to absolute ----
+    var abs = [];
+    var cx = 0, cy = 0, subX = 0, subY = 0;
+    for (var ri = 0; ri < raw.length; ri++) {
+        var cmd2 = raw[ri], upper2 = cmd2.cmd.toUpperCase();
+        var rel2 = (cmd2.cmd === cmd2.cmd.toLowerCase() && cmd2.cmd !== cmd2.cmd.toUpperCase());
+        var p = cmd2.params, ap = [];
+
+        if (upper2 === "Z") {
+            abs.push({ cmd: "Z", params: [] });
+            cx = subX; cy = subY;
+            continue;
+        }
+
+        // Convert each param to absolute based on command type.
+        if (upper2 === "M" || upper2 === "L" || upper2 === "T") {
+            ap[0] = rel2 ? cx + p[0] : p[0];
+            ap[1] = rel2 ? cy + p[1] : p[1];
+        } else if (upper2 === "H") {
+            ap[0] = rel2 ? cx + p[0] : p[0];
+            // H only has x; endpoint is (x, cy) in absolute terms.
+        } else if (upper2 === "V") {
+            ap[0] = rel2 ? cy + p[0] : p[0];
+            // V only has y; endpoint is (cx, y).
+        } else if (upper2 === "C") {
+            ap[0] = rel2 ? cx + p[0] : p[0]; ap[1] = rel2 ? cy + p[1] : p[1];
+            ap[2] = rel2 ? cx + p[2] : p[2]; ap[3] = rel2 ? cy + p[3] : p[3];
+            ap[4] = rel2 ? cx + p[4] : p[4]; ap[5] = rel2 ? cy + p[5] : p[5];
+        } else if (upper2 === "S" || upper2 === "Q") {
+            ap[0] = rel2 ? cx + p[0] : p[0]; ap[1] = rel2 ? cy + p[1] : p[1];
+            ap[2] = rel2 ? cx + p[2] : p[2]; ap[3] = rel2 ? cy + p[3] : p[3];
+        } else if (upper2 === "A") {
+            ap[0] = p[0]; ap[1] = p[1]; // radii (unchanged by rel→abs)
+            ap[2] = p[2]; ap[3] = p[3]; ap[4] = p[4]; // flags (unchanged)
+            ap[5] = rel2 ? cx + p[5] : p[5];
+            ap[6] = rel2 ? cy + p[6] : p[6];
+        }
+
+        abs.push({ cmd: upper2, params: ap });
+
+        // Update position.
+        var ep = absEnd(upper2, ap, cx, cy, subX, subY);
+        if (upper2 === "M") { subX = ep.x; subY = ep.y; }
+        cx = ep.x; cy = ep.y;
+    }
+
+    // ---- Pass 2: apply transform to every coordinate pair ----
+    if (!transform || (transform[0] === 1 && transform[1] === 0 &&
+        transform[2] === 0 && transform[3] === 1 &&
+        transform[4] === 0 && transform[5] === 0)) {
+        return abs; // identity — no work needed
+    }
+    for (var ai = 0; ai < abs.length; ai++) {
+        var a = abs[ai], up3 = a.cmd;
+        var p3 = a.params;
+        if (up3 === "M" || up3 === "L" || up3 === "T") {
+            var tp = txPt(transform, p3[0], p3[1]); p3[0] = tp.x; p3[1] = tp.y;
+        } else if (up3 === "H") {
+            // H: x only. Transform the endpoint (x, cy) — but we don't have cy
+            // at parse time. For rotate this is approximate (Bug 5).
+            var th = txPt(transform, p3[0], 0); p3[0] = th.x;
+        } else if (up3 === "V") {
+            var tv = txPt(transform, 0, p3[0]); p3[0] = tv.y;
+        } else if (up3 === "C") {
+            var t1 = txPt(transform, p3[0], p3[1]); p3[0]=t1.x; p3[1]=t1.y;
+            var t2 = txPt(transform, p3[2], p3[3]); p3[2]=t2.x; p3[3]=t2.y;
+            var t3 = txPt(transform, p3[4], p3[5]); p3[4]=t3.x; p3[5]=t3.y;
+        } else if (up3 === "S" || up3 === "Q") {
+            var ts1 = txPt(transform, p3[0], p3[1]); p3[0]=ts1.x; p3[1]=ts1.y;
+            var ts2 = txPt(transform, p3[2], p3[3]); p3[2]=ts2.x; p3[3]=ts2.y;
+        } else if (up3 === "A") {
+            var ta = txPt(transform, p3[5], p3[6]); p3[5] = ta.x; p3[6] = ta.y;
+            // Radii and rotation not transformed (Bug 6).
+        }
+    }
+    return abs;
+}
+
+// ===== Endpoint of an absolute segment =====
+function absEnd(upper, p, cx, cy, subX, subY) {
+    if (upper === "Z") return { x: subX, y: subY };
+    if (upper === "M") return { x: p[0], y: p[1] };
+    if (upper === "L") return { x: p[0], y: p[1] };
+    if (upper === "H") return { x: p[0], y: cy };
+    if (upper === "V") return { x: cx, y: p[0] };
+    if (upper === "C") return { x: p[4], y: p[5] };
+    if (upper === "S") return { x: p[2], y: p[3] };
+    if (upper === "Q") return { x: p[2], y: p[3] };
+    if (upper === "T") return { x: p[0], y: p[1] };
+    if (upper === "A") return { x: p[5], y: p[6] };
+    return { x: cx, y: cy };
+}
+
+// ===== Arc-length LUT =====
+function buildLUT(samples) {
+    var cum = [0];
+    for (var i = 1; i < samples.length; i++) {
+        var dx = samples[i].x - samples[i-1].x;
+        var dy = samples[i].y - samples[i-1].y;
+        cum[i] = cum[i-1] + Math.sqrt(dx*dx + dy*dy);
+    }
+    return { cum: cum, total: cum[cum.length - 1] };
+}
+function tForArcLength(lut, s) {
+    if (s <= 0) return 0;
+    if (s >= lut.total) return 1;
+    var lo = 0, hi = lut.cum.length - 1;
+    while (lo < hi - 1) {
+        var mid = (lo + hi) >> 1;
+        if (lut.cum[mid] < s) lo = mid; else hi = mid;
+    }
+    var segLen = lut.cum[hi] - lut.cum[lo];
+    var frac = segLen > 0 ? (s - lut.cum[lo]) / segLen : 0;
+    return (lo + frac) / (lut.cum.length - 1);
+}
+
+// ===== Sample a single segment at fraction t =====
+// All coordinates are already absolute (transformed).
+function segSample(upper, p, cx, cy, t, subX, subY, prevCX, prevCY, prevCmd) {
+    if (upper === "L" || upper === "T") {
+        var ex = p[0], ey = p[1];
+        if (upper === "T" && (prevCmd === "Q" || prevCmd === "T")) {
+            var rx1 = 2*cx - prevCX, ry1 = 2*cy - prevCY;
+            return quadPt(cx, cy, rx1, ry1, ex, ey, t);
+        }
+        return { x: cx+(ex-cx)*t, y: cy+(ey-cy)*t };
+    }
+    if (upper === "H") { return { x: cx+(p[0]-cx)*t, y: cy }; }
+    if (upper === "V") { return { x: cx, y: cy+(p[0]-cy)*t }; }
+    if (upper === "M") { return { x: p[0], y: p[1] }; }
+    if (upper === "Z") { return { x: cx+(subX-cx)*t, y: cy+(subY-cy)*t }; }
+    if (upper === "C") {
+        return cubicPt(cx,cy,p[0],p[1],p[2],p[3],p[4],p[5],t);
+    }
+    if (upper === "S") {
+        var sx1, sy1;
+        if (prevCmd === "C" || prevCmd === "S") { sx1 = 2*cx-prevCX; sy1 = 2*cy-prevCY; }
+        else { sx1 = cx; sy1 = cy; }
+        return cubicPt(cx,cy,sx1,sy1,p[0],p[1],p[2],p[3],t);
+    }
+    if (upper === "Q") {
+        return quadPt(cx,cy,p[0],p[1],p[2],p[3],t);
+    }
+    if (upper === "A") {
+        var arx=Math.abs(p[0]), ary=Math.abs(p[1]);
+        if (arx===0||ary===0) return { x: cx+(p[5]-cx)*t, y: cy+(p[6]-cy)*t };
+        var beziers = arcToCubic(cx,cy,p[5],p[6],arx,ary,p[2],p[3],p[4]);
+        if (beziers.length===0) return { x: p[5], y: p[6] };
+        var si = Math.min(Math.floor(t*beziers.length), beziers.length-1);
+        var lt = (t*beziers.length) - si;
+        var b = beziers[si];
+        var ssx = (si===0) ? cx : beziers[si-1].x;
+        var ssy = (si===0) ? cy : beziers[si-1].y;
+        return cubicPt(ssx,ssy,b.x1,b.y1,b.x2,b.y2,b.x,b.y,lt);
+    }
+    return { x: cx, y: cy };
+}
+
+// ===== State for S/T reflection and subpath start =====
+function makeState(cx, cy, subX, subY, prevCX, prevCY, prevCmd) {
+    return { cx:cx, cy:cy, subX:subX, subY:subY, prevCX:prevCX, prevCY:prevCY, prevCmd:prevCmd };
+}
+function advanceState(st, upper, p) {
+    var ep = absEnd(upper, p, st.cx, st.cy, st.subX, st.subY);
+    if (upper === "M") {
+        st.cx = ep.x; st.cy = ep.y; st.subX = ep.x; st.subY = ep.y;
+        st.prevCmd = "M"; st.prevCX = ep.x; st.prevCY = ep.y;
+    } else if (upper === "Z") {
+        st.cx = st.subX; st.cy = st.subY; st.prevCmd = "Z";
+    } else if (upper === "C") {
+        st.prevCX = p[2]; st.prevCY = p[3]; st.prevCmd = "C";
+        st.cx = ep.x; st.cy = ep.y;
+    } else if (upper === "S") {
+        st.prevCX = p[0]; st.prevCY = p[1]; st.prevCmd = "S";
+        st.cx = ep.x; st.cy = ep.y;
+    } else if (upper === "Q") {
+        st.prevCX = p[0]; st.prevCY = p[1]; st.prevCmd = "Q";
+        st.cx = ep.x; st.cy = ep.y;
+    } else if (upper === "T") {
+        if (st.prevCmd === "Q" || st.prevCmd === "T") {
+            st.prevCX = 2*st.cx - st.prevCX; st.prevCY = 2*st.cy - st.prevCY;
+        } else { st.prevCX = st.cx; st.prevCY = st.cy; }
+        st.prevCmd = "T";
+        st.cx = ep.x; st.cy = ep.y;
+    } else {
+        st.cx = ep.x; st.cy = ep.y; st.prevCmd = upper;
+    }
+}
+
+// ===== Main sampling: returns { groups: [subpathArrays], totalLen } =====
+// Points are split into per-subpath arrays at each M command after the first
+// (Bug 3). Each subpath is sampled at uniform arc-length intervals via LUT.
+
+function samplePath(d, density, transform) {
+    var cmds = parseAndTransform(d, transform);
+    if (cmds.length === 0) return { groups: [[]], totalLen: 0 };
+    var perPath = Math.max(4, density);
+
+    // ---- Pass 1: build per-segment LUTs and total length ----
+    var LUT_SIZE = 50;
+    var segLUTs = [], segLens = [], totalLen = 0;
+    var st = makeState(0,0,0,0,0,0,"");
+
+    for (var ci = 0; ci < cmds.length; ci++) {
+        var cmd = cmds[ci], upper = cmd.cmd;
+        if (upper === "M") { advanceState(st, upper, cmd.params); segLUTs.push(null); segLens.push(0); continue; }
+
+        var lutSamples = [];
+        for (var li = 0; li <= LUT_SIZE; li++) {
+            var lt = li / LUT_SIZE;
+            var lst = makeState(st.cx, st.cy, st.subX, st.subY, st.prevCX, st.prevCY, st.prevCmd);
+            lutSamples.push(segSample(upper, cmd.params, lst.cx, lst.cy, lt, lst.subX, lst.subY, lst.prevCX, lst.prevCY, lst.prevCmd));
+        }
+        var lut = buildLUT(lutSamples);
+        segLUTs.push(lut); segLens.push(lut.total); totalLen += lut.total;
+        advanceState(st, upper, cmd.params);
+    }
+
+    if (totalLen < 0.001) {
+        // Degenerate — return the final endpoint as a single subpath.
+        var fst = makeState(0,0,0,0,0,0,"");
+        for (var fi = 0; fi < cmds.length; fi++) advanceState(fst, cmds[fi].cmd, cmds[fi].params);
+        return { groups: [[{ x: fst.cx, y: fst.cy }]], totalLen: 0 };
+    }
+
+    // ---- Pass 2: emit points at uniform arc-length intervals, split at M ----
+    var step = totalLen / perPath;
+    if (step < 0.001) step = 0.001;
+    var groups = [[]];  // first subpath
+    var currentGroup = groups[0];
+    st = makeState(0,0,0,0,0,0,"");
+    var accumulated = 0, nextSample = 0;
+
+    for (var si = 0; si < cmds.length; si++) {
+        var cmd2 = cmds[si], upper2 = cmd2.cmd;
+
+        if (upper2 === "M") {
+            advanceState(st, upper2, cmd2.params);
+            // Start a new subpath group if this isn't the very first M and
+            // the current group already has points.
+            if (si > 0 && currentGroup.length > 0) {
+                groups.push([]);
+                currentGroup = groups[groups.length - 1];
+            }
+            // Emit the M position as the first point of this subpath.
+            currentGroup.push({ x: st.cx, y: st.cy });
+            continue;
+        }
+
+        var segLen = segLens[si];
+        var lut = segLUTs[si];
+        if (!lut || segLen < 0.001) { advanceState(st, upper2, cmd2.params); continue; }
+
+        while (nextSample <= accumulated + segLen && nextSample <= totalLen + 0.001) {
+            var sInSeg = nextSample - accumulated;
+            var t = tForArcLength(lut, sInSeg);
+            var sst = makeState(st.cx, st.cy, st.subX, st.subY, st.prevCX, st.prevCY, st.prevCmd);
+            currentGroup.push(segSample(upper2, cmd2.params, sst.cx, sst.cy, t, sst.subX, sst.subY, sst.prevCX, sst.prevCY, sst.prevCmd));
+            nextSample += step;
+        }
+        advanceState(st, upper2, cmd2.params);
+        accumulated += segLen;
+    }
+
+    // Include final endpoint in the last subpath.
+    var fst2 = makeState(0,0,0,0,0,0,"");
+    for (var fe = 0; fe < cmds.length; fe++) advanceState(fst2, cmds[fe].cmd, cmds[fe].params);
+    if (currentGroup.length === 0 || currentGroup[currentGroup.length-1].x !== fst2.cx || currentGroup[currentGroup.length-1].y !== fst2.cy) {
+        currentGroup.push({ x: fst2.cx, y: fst2.cy });
+    }
+
+    return { groups: groups, totalLen: totalLen };
+}
+
+// ===== Bezier evaluation =====
+function cubicPt(x0,y0,x1,y1,x2,y2,x3,y3,t) {
+    var mt=1-t, mt2=mt*mt, mt3=mt2*mt, t2=t*t, t3=t2*t;
+    return { x: mt3*x0+3*mt2*t*x1+3*mt*t2*x2+t3*x3, y: mt3*y0+3*mt2*t*y1+3*mt*t2*y2+t3*y3 };
+}
+function quadPt(x0,y0,x1,y1,x2,y2,t) {
+    var mt=1-t;
+    return { x: mt*mt*x0+2*mt*t*x1+t*t*x2, y: mt*mt*y0+2*mt*t*y1+t*t*y2 };
+}
+
+// ===== Arc-to-Cubic (SVG spec Appendix F.6) =====
+function arcToCubic(x1,y1,x2,y2,rx,ry,phi,largeArc,sweep) {
+    if (rx===0||ry===0) return [];
+    phi=phi*Math.PI/180; var sP=Math.sin(phi),cP=Math.cos(phi);
+    var dx2=(x1-x2)/2, dy2=(y1-y2)/2;
+    var x1p=cP*dx2+sP*dy2, y1p=-sP*dx2+cP*dy2;
+    var l=x1p*x1p/(rx*rx)+y1p*y1p/(ry*ry);
+    if(l>1){rx*=Math.sqrt(l);ry*=Math.sqrt(l);}
+    var sign=(largeArc!==sweep)?1:-1;
+    var num=rx*rx*ry*ry-rx*rx*y1p*y1p-ry*ry*x1p*x1p;
+    var den=rx*rx*y1p*y1p+ry*ry*x1p*x1p;
+    var sq=num/den; if(sq<0)sq=0;
+    var coef=sign*Math.sqrt(sq);
+    var cxp=coef*(rx*y1p/ry), cyp=coef*(-ry*x1p/rx);
+    var cx=cP*cxp-sP*cyp+(x1+x2)/2, cy=sP*cxp+cP*cyp+(y1+y2)/2;
+    function va(ux,uy,vx,vy){var d=ux*vx+uy*vy;var ln=Math.sqrt(ux*ux+uy*uy)*Math.sqrt(vx*vx+vy*vy);var a=Math.acos(Math.max(-1,Math.min(1,d/(ln||1))));if(ux*vy-uy*vx<0)a=-a;return a;}
+    var sa=va(1,0,(x1p-cxp)/rx,(y1p-cyp)/ry);
+    var TP=2*Math.PI;
+    var da=va((x1p-cxp)/rx,(y1p-cyp)/ry,(-x1p-cxp)/rx,(-y1p-cyp)/ry);
+    da=da-TP*Math.floor(da/TP);
+    if(!sweep&&da>0)da-=TP; if(sweep&&da<0)da+=TP;
+    var segs=Math.ceil(Math.abs(da)/(Math.PI/2));
+    var sg=da/segs, k=(4/3)*Math.tan(sg/4);
+    var bez=[], ang=sa;
+    for(var i=0;i<segs;i++){
+        var c=Math.cos(ang),s=Math.sin(ang),cN=Math.cos(ang+sg),sN=Math.sin(ang+sg);
+        var sx=cx+rx*c*cP-ry*s*sP, sy=cy+rx*c*sP+ry*s*cP;
+        var ex=cx+rx*cN*cP-ry*sN*sP, ey=cy+rx*cN*sP+ry*sN*cP;
+        var kx1=-rx*k*s, ky1=ry*k*c;
+        var cx1=sx+kx1*cP-ky1*sP, cy1=sy+kx1*sP+ky1*cP;
+        var kx2=rx*k*sN, ky2=-ry*k*cN;
+        var cx2=ex+kx2*cP-ky2*sP, cy2=ey+kx2*sP+ky2*cP;
+        bez.push({x1:cx1,y1:cy1,x2:cx2,y2:cy2,x:ex,y:ey}); ang+=sg;
+    }
+    return bez;
+}
+`;
         // --- Core Application Logic ---
-        let CANVAS_SIZE = 261; // Scaled up 30% per request
-        let OFFSET = Math.floor(CANVAS_SIZE / 2);
+        let CANVAS_W = 261, CANVAS_H = 261;
+        let OFFSET_X = Math.floor(CANVAS_W / 2);
+        let OFFSET_Y = Math.floor(CANVAS_H / 2);
 
         const sourceCanvas = document.getElementById('sourceCanvas'); const sourceCtx = sourceCanvas.getContext('2d');
         const previewCanvas = document.getElementById('previewCanvas'); const previewCtx = previewCanvas.getContext('2d');
 
-        sourceCanvas.width = CANVAS_SIZE; sourceCanvas.height = CANVAS_SIZE;
-        previewCanvas.width = CANVAS_SIZE; previewCanvas.height = CANVAS_SIZE;
+        sourceCanvas.width = CANVAS_W; sourceCanvas.height = CANVAS_H;
+        previewCanvas.width = CANVAS_W; previewCanvas.height = CANVAS_H;
 
         let currentMode = 'text', currentImage = null;
         let contentOffsetX = 0, contentOffsetY = 0;
@@ -434,16 +879,28 @@
         let drawHistory = [], isPenDown = false, isFirstPoint = false;
         let lastX = -999, lastY = -999, calX = 0, calY = 0;
 
-        document.getElementById('canvasSizeInput').addEventListener('input', (e) => {
-            document.getElementById('canvasSizeVal').innerText = e.target.value;
-            CANVAS_SIZE = parseInt(e.target.value);
-            OFFSET = Math.floor(CANVAS_SIZE / 2);
-            sourceCanvas.width = CANVAS_SIZE; sourceCanvas.height = CANVAS_SIZE;
-            previewCanvas.width = CANVAS_SIZE; previewCanvas.height = CANVAS_SIZE;
+        function resizeCanvases() {
+            sourceCanvas.width = CANVAS_W; sourceCanvas.height = CANVAS_H;
+            previewCanvas.width = CANVAS_W; previewCanvas.height = CANVAS_H;
+        }
+
+        document.getElementById('canvasWidthInput').addEventListener('input', (e) => {
+            document.getElementById('canvasWidthVal').innerText = e.target.value;
+            CANVAS_W = parseInt(e.target.value);
+            OFFSET_X = Math.floor(CANVAS_W / 2);
+            resizeCanvases();
             resetPosition();
         });
 
-        const triggers = ['textInput', 'fontSize', 'thresholdT', 'invertOutputT', 'zoom', 'thresholdI', 'invertOutputI'];
+        document.getElementById('canvasHeightInput').addEventListener('input', (e) => {
+            document.getElementById('canvasHeightVal').innerText = e.target.value;
+            CANVAS_H = parseInt(e.target.value);
+            OFFSET_Y = Math.floor(CANVAS_H / 2);
+            resizeCanvases();
+            resetPosition();
+        });
+
+        const triggers = ['textInput', 'fontSize', 'thresholdT', 'invertOutputT', 'zoom', 'thresholdI', 'invertOutputI', 'ditherMode'];
         triggers.forEach(id => {
             const el = document.getElementById(id);
             if (el) el.addEventListener('input', (e) => {
@@ -452,6 +909,22 @@
                 }
                 processSource();
             });
+        });
+
+        // When the dither mode changes, repurpose the slider's label between
+        // "Threshold" (hard cutoff, current behavior) and "Brightness" (the
+        // slider becomes a brightness bias for the dithering modes). Same
+        // slider, same range 1..255 — just a different semantic.
+        const ditherSel = document.getElementById('ditherMode');
+        if (ditherSel) ditherSel.addEventListener('change', () => {
+            const lbl = document.getElementById('threshLabelI');
+            if (lbl) {
+                const v = ditherSel.value;
+                lbl.innerHTML = (v === 'threshold')
+                    ? 'Threshold: <span id="threshValI">128</span>'
+                    : 'Brightness: <span id="threshValI">128</span>';
+            }
+            processSource();
         });
 
         document.getElementById('imageLoader').addEventListener('change', function (e) {
@@ -466,8 +939,8 @@
 
         function toggleInputMode() {
             currentMode = document.getElementById('inputType').value;
-            document.getElementById('textMode').style.display = currentMode === 'text' ? 'flex' : 'none';
-            document.getElementById('imageMode').style.display = currentMode === 'image' ? 'flex' : 'none';
+            document.getElementById('textMode').style.display = currentMode === 'text' ? 'block' : 'none';
+            document.getElementById('imageMode').style.display = currentMode === 'image' ? 'block' : 'none';
             document.getElementById('drawMode').style.display = currentMode === 'draw' ? 'block' : 'none';
             document.getElementById('calibrateMode').style.display = currentMode === 'calibrate' ? 'block' : 'none';
             document.getElementById('generativeMode').style.display = currentMode === 'generative' ? 'block' : 'none';
@@ -475,7 +948,7 @@
 
             previewCanvas.style.cursor = (currentMode === 'draw' || currentMode === 'calibrate') ? 'crosshair' : 'grab';
             if (currentMode === 'draw') processSource();
-            else if (currentMode === 'calibrate') { calX = OFFSET; calY = OFFSET; drawCalibrationCrosshair(calX, calY); }
+            else if (currentMode === 'calibrate') { calX = OFFSET_X; calY = OFFSET_Y; drawCalibrationCrosshair(calX, calY); }
             else if (currentMode === 'generative' && jobStream.length > 0) {
                 // Regenerate preview from existing stream? Actually we'll just show the last generated coords.
                 // But we can call drawVectorPreview with the originalCoords stored last time.
@@ -499,20 +972,20 @@
         function drawVectorPreview(coordArray) {
             const ctx = previewCtx;
             ctx.fillStyle = "#111";
-            ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+            ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
             // Centre crosshair
             ctx.strokeStyle = "#050";
             ctx.lineWidth = 1;
             ctx.beginPath();
-            ctx.moveTo(OFFSET, 0); ctx.lineTo(OFFSET, CANVAS_SIZE);
-            ctx.moveTo(0, OFFSET); ctx.lineTo(CANVAS_SIZE, OFFSET);
+            ctx.moveTo(OFFSET_X, 0); ctx.lineTo(OFFSET_X, CANVAS_H);
+            ctx.moveTo(0, OFFSET_Y); ctx.lineTo(CANVAS_W, OFFSET_Y);
             ctx.stroke();
 
             if (!coordArray || coordArray.length === 0) return;
 
             function toCanvas(pt) {
-                return { px: pt.x + OFFSET, py: OFFSET - pt.y };
+                return { px: pt.x + OFFSET_X, py: OFFSET_Y - pt.y };
             }
 
             // DRAW LOGIC:
@@ -562,8 +1035,8 @@
             if (currentMode === 'draw') { if (isPenDown) executeDraw(e); }
             else if (isDragging) {
                 const rect = previewCanvas.getBoundingClientRect();
-                contentOffsetX += ((e.clientX - dragStartX) * (CANVAS_SIZE / rect.width));
-                contentOffsetY += ((e.clientY - dragStartY) * (CANVAS_SIZE / rect.height));
+                contentOffsetX += ((e.clientX - dragStartX) * (CANVAS_W / rect.width));
+                contentOffsetY += ((e.clientY - dragStartY) * (CANVAS_H / rect.height));
                 dragStartX = e.clientX; dragStartY = e.clientY;
                 processSource();
             }
@@ -577,9 +1050,9 @@
             const step = 5;
             switch (e.key) {
                 case 'ArrowUp': calY = Math.max(0, calY - step); break;
-                case 'ArrowDown': calY = Math.min(CANVAS_SIZE - 1, calY + step); break;
+                case 'ArrowDown': calY = Math.min(CANVAS_H - 1, calY + step); break;
                 case 'ArrowLeft': calX = Math.max(0, calX - step); break;
-                case 'ArrowRight': calX = Math.min(CANVAS_SIZE - 1, calX + step); break;
+                case 'ArrowRight': calX = Math.min(CANVAS_W - 1, calX + step); break;
                 default: return;
             }
             e.preventDefault();
@@ -589,17 +1062,17 @@
 
         function executeCalibrate(e) {
             const rect = previewCanvas.getBoundingClientRect();
-            let px = Math.floor((e.clientX - rect.left) * (CANVAS_SIZE / rect.width));
-            let py = Math.floor((e.clientY - rect.top) * (CANVAS_SIZE / rect.height));
-            if (px < 0 || py < 0 || px >= CANVAS_SIZE || py >= CANVAS_SIZE) return;
+            let px = Math.floor((e.clientX - rect.left) * (CANVAS_W / rect.width));
+            let py = Math.floor((e.clientY - rect.top) * (CANVAS_H / rect.height));
+            if (px < 0 || py < 0 || px >= CANVAS_W || py >= CANVAS_H) return;
             calX = px; calY = py; drawCalibrationCrosshair(calX, calY); sendJogFromCrosshair();
         }
 
         function drawCalibrationCrosshair(x, y) {
-            previewCtx.fillStyle = "#111"; previewCtx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+            previewCtx.fillStyle = "#111"; previewCtx.fillRect(0, 0, CANVAS_W, CANVAS_H);
             previewCtx.strokeStyle = "#050"; previewCtx.lineWidth = 1;
-            previewCtx.beginPath(); previewCtx.moveTo(OFFSET, 0); previewCtx.lineTo(OFFSET, CANVAS_SIZE); previewCtx.stroke();
-            previewCtx.beginPath(); previewCtx.moveTo(0, OFFSET); previewCtx.lineTo(CANVAS_SIZE, OFFSET); previewCtx.stroke();
+            previewCtx.beginPath(); previewCtx.moveTo(OFFSET_X, 0); previewCtx.lineTo(OFFSET_X, CANVAS_H); previewCtx.stroke();
+            previewCtx.beginPath(); previewCtx.moveTo(0, OFFSET_Y); previewCtx.lineTo(CANVAS_W, OFFSET_Y); previewCtx.stroke();
 
             previewCtx.strokeStyle = "#f00"; previewCtx.lineWidth = 2;
             previewCtx.beginPath(); previewCtx.arc(x, y, 6, 0, Math.PI * 2); previewCtx.stroke();
@@ -607,16 +1080,16 @@
             previewCtx.beginPath(); previewCtx.moveTo(x, y - 10); previewCtx.lineTo(x, y + 10); previewCtx.stroke();
         }
 
-        function sendJogFromCrosshair() { sendFast(`G0 X${calX - OFFSET} Y${OFFSET - calY}`); }
-        function calibrateSetZero() { sendFast('HOME'); calX = OFFSET; calY = OFFSET; if (currentMode === 'calibrate') { drawCalibrationCrosshair(calX, calY); sendJogFromCrosshair(); } }
+        function sendJogFromCrosshair() { sendFast(`G0 X${calX - OFFSET_X} Y${OFFSET_Y - calY}`); }
+        function calibrateSetZero() { sendFast('HOME'); calX = OFFSET_X; calY = OFFSET_Y; if (currentMode === 'calibrate') { drawCalibrationCrosshair(calX, calY); sendJogFromCrosshair(); } }
 
         function executeDraw(e) {
             const rect = previewCanvas.getBoundingClientRect();
-            let px = Math.floor((e.clientX - rect.left) * (CANVAS_SIZE / rect.width));
-            let py = Math.floor((e.clientY - rect.top) * (CANVAS_SIZE / rect.height));
-            if (px < 0 || py < 0 || px >= CANVAS_SIZE || py >= CANVAS_SIZE) return;
+            let px = Math.floor((e.clientX - rect.left) * (CANVAS_W / rect.width));
+            let py = Math.floor((e.clientY - rect.top) * (CANVAS_H / rect.height));
+            if (px < 0 || py < 0 || px >= CANVAS_W || py >= CANVAS_H) return;
 
-            let X = px - OFFSET; let Y = OFFSET - py;
+            let X = px - OFFSET_X; let Y = OFFSET_Y - py;
             if (!isFirstPoint && Math.hypot(X - lastX, Y - lastY) < 3) return;
 
             if (isFirstPoint) { previewCtx.fillStyle = "#0f0"; previewCtx.fillRect(px, py, 2, 2); }
@@ -628,12 +1101,194 @@
             if (drawHistory.length > 0) document.getElementById('gcodeOutput').value = drawHistory.join("\n");
         }
 
-        function clearGrid() { previewCtx.fillStyle = "#000"; previewCtx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE); drawHistory = []; document.getElementById('gcodeOutput').value = ""; }
+        function clearGrid() {
+            previewCtx.fillStyle = "#000"; previewCtx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+            drawHistory = [];
+            jobStream = [];
+            document.getElementById('gcodeOutput').value = "";
+            const el = document.getElementById('statusMsg');
+            if (el) { el.innerText = "Canvas cleared."; el.style.color = "#aaa"; }
+        }
 
-        function processSource() {
+// Image dithering for the laser turret rig. The laser diode is binary (no PWM),
+// so mid-tones on the glow canvas are produced by spatial dithering — same
+// model as a binary inkjet printer. Each pixel in the raster is one integer
+// motor position; the laser is on or off at that position.
+//
+// Four methods are exposed:
+//   - 'threshold'      Hard cutoff at slider value. Binary, 2 levels.
+//                      Text, logos, line art only.
+//   - 'bayer4'         Ordered dithering with a 4x4 Bayer matrix. ~17 levels,
+//                      geometric crosshatch (newspaper) look.
+//   - 'bluenoise'      Ordered dithering with a precomputed 16x16 Parker-style
+//                      blue noise mask. 256 levels, film grain, no grid.
+//                      Best general-purpose dither for the glow canvas.
+//   - 'floydsteinberg' Error diffusion. 256 levels, soft mottling. Best photo
+//                      realism; produces a 2D bitmap up front (order-dependent).
+//
+// The slider repurposes as a brightness bias in dithering modes: slider LEFT
+// (low value) = darker result (more pixels burn), slider RIGHT (high value) =
+// lighter result (fewer pixels burn). In 'threshold' mode the slider is the
+// hard cutoff with the existing semantics (higher = darker), unchanged.
+//
+// All four methods are pure and order-independent EXCEPT floydsteinberg, which
+// must run once over the whole image buffer. raster.js calls shouldBurn() for
+// the three position-ordered methods and reads the precomputed bitmap for
+// floyd-steinberg.
+
+// ===== Bayer 4x4 ordered dithering matrix =====
+// Standard Bayer threshold matrix. Cell values range 0..15; we scale to 0..255
+// at use time by multiplying by 17 (= 0, 17, 34, ..., 255). 16 distinct cells
+// produce ~17 perceptual gray levels (the crosshatch has actual aesthetic
+// appeal for stylized work).
+const DITHER_BAYER_4x4 = [
+    0,  8,  2, 10,
+    12, 4, 14,  6,
+    3, 11,  1,  9,
+    15, 7, 13,  5
+];
+
+// ===== Blue noise mask (16x16, precomputed) =====
+// Generated offline by tools/gen_bluenoise.py using farthest-point sampling on
+// a toroidal 16x16 grid with random tie-breaking. All 256 threshold values
+// 0..255 appear exactly once, so a uniform gray image at value V burns exactly
+// V/255 of the cells in each tile. The mask tiles seamlessly across the
+// canvas (CANVAS_SIZE 101..501) because blue noise has minimal low-frequency
+// content — no repeating grid pattern, tile seams are invisible.
+//
+// To regenerate: python3 tools/gen_bluenoise.py  (random seed 1234 fixed)
+const BLUE_NOISE_16 = [
+    186, 125, 236, 120, 225, 74, 253, 64, 136, 78, 254, 85, 132, 93, 237, 123,
+    20, 179, 46, 169, 19, 129, 49, 146, 16, 191, 35, 149, 17, 140, 56, 211,
+    183, 68, 187, 104, 128, 108, 153, 70, 245, 110, 233, 105, 219, 81, 209, 83,
+    48, 188, 8, 178, 57, 177, 2, 248, 51, 172, 9, 131, 43, 230, 0, 165,
+    249, 79, 137, 118, 152, 103, 155, 102, 181, 95, 196, 76, 161, 72, 251, 66,
+    28, 134, 41, 148, 24, 167, 40, 180, 30, 159, 37, 241, 23, 226, 55, 144,
+    143, 116, 185, 127, 189, 80, 222, 124, 130, 119, 201, 101, 235, 82, 195, 126,
+    61, 212, 4, 204, 39, 252, 10, 168, 50, 206, 5, 193, 60, 190, 15, 213,
+    160, 75, 199, 99, 154, 73, 217, 121, 151, 69, 145, 115, 176, 90, 244, 88,
+    31, 138, 62, 170, 27, 221, 32, 229, 26, 234, 34, 164, 22, 205, 38, 157,
+    184, 106, 240, 87, 223, 107, 232, 122, 215, 112, 214, 84, 158, 97, 202, 71,
+    54, 147, 14, 246, 53, 220, 1, 250, 59, 162, 11, 239, 36, 210, 3, 175,
+    208, 117, 198, 98, 173, 113, 142, 67, 203, 91, 194, 89, 243, 77, 171, 109,
+    21, 247, 44, 166, 18, 150, 58, 224, 25, 135, 63, 238, 29, 255, 33, 174,
+    141, 92, 218, 86, 192, 96, 207, 94, 139, 65, 156, 111, 197, 100, 133, 114,
+    45, 242, 7, 216, 52, 182, 13, 228, 42, 163, 6, 231, 47, 227, 12, 200,
+];
+
+// ===== Threshold math =====
+// All methods use the same interface: burn the pixel if luminance < effective
+// threshold. `bias` shifts the threshold midpoint and takes the place of the
+// existing threshold slider. The dither offsets are centered at 0 (subtract
+// 128 from the mask value), so at bias=128 (the middle of the slider) the
+// dithering kicks in symmetrically around the midpoint of the luminance range.
+
+function ditherThreshold(lum, x, y, bias) {
+    return lum < bias;
+}
+
+function ditherBayer4(lum, x, y, bias) {
+    // 4x4 Bayer matrix lookup. Cell value 0..15 scaled to 0..255 gives 16
+    // distinct threshold offsets. Subtract 128 to center them at zero so the
+    // bias slider is the midpoint of the dither range.
+    let cell = DITHER_BAYER_4x4[(y % 4) * 4 + (x % 4)];
+    let offset = cell * 17 - 128;   // -128 .. +127
+    return lum < bias + offset;
+}
+
+function ditherBluenoise(lum, x, y, bias) {
+    // 16x16 mask lookup. Mask values are 0..255 (one of each per tile),
+    // subtract 128 to center at zero. Tiling via modulo is seamless because
+    // blue noise has minimal low-frequency content; visible grid patterns
+    // don't form across tiles.
+    let m = BLUE_NOISE_16[(y % 16) * 16 + (x % 16)];
+    let offset = m - 128;   // -128 .. +127
+    return lum < bias + offset;
+}
+
+// ===== Floyd–Steinberg error diffusion =====
+// Error diffusion is order-dependent, so we run it once over the whole buffer
+// producing a 2D binary bitmap. raster.js then walks this bitmap in its
+// existing serpentine (boustrophedon) order — the scan direction the client
+// uses for G-code emission doesn't matter, since the dithering was already
+// computed. Coefficients: 7/16 to the right, 3/16 to bottom-left, 5/16 to
+// bottom, 1/16 to bottom-right. Threshold is the bias; error distributes
+// per pixel which is why no spatial offset is needed.
+function ditherFloydSteinberg(srcData, w, h, bias) {
+    // Build a working buffer of luminance values, scaled to hold error.
+    // We use a Float32Array-free path with regular arrays for portability
+    // on the device-hosted browser context.
+    let work = new Array(w * h);
+    for (let i = 0; i < w * h; i++) {
+        let r = srcData[i * 4];
+        let g = srcData[i * 4 + 1];
+        let b = srcData[i * 4 + 2];
+        work[i] = r * 0.299 + g * 0.587 + b * 0.114;
+    }
+    let out = new Array(h);
+    for (let y = 0; y < h; y++) out[y] = new Uint8Array(w);
+    for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+            let i = y * w + x;
+            let old = work[i];
+            // Quantize: anything below bias burns (laser on), else off.
+            let neuu = old < bias ? 0 : 255;
+            out[y][x] = neuu === 0 ? 1 : 0;
+            let err = old - neuu;
+            // Distribute error: 7/16 right, 3/16 bottom-left, 5/16 bottom, 1/16 bottom-right.
+            if (x + 1 < w) work[i + 1] += err * 7 / 16;
+            if (y + 1 < h) {
+                if (x > 0) work[(y + 1) * w + x - 1] += err * 3 / 16;
+                work[(y + 1) * w + x] += err * 5 / 16;
+                if (x + 1 < w) work[(y + 1) * w + x + 1] += err * 1 / 16;
+            }
+        }
+    }
+    return out;
+}
+
+// ===== Dispatcher used by raster.js for position-ordered methods =====
+// Returns true if the pixel at (x, y) with luminance `lum` should burn.
+// For 'floydsteinberg' raster.js calls ditherFloydSteinberg() directly up
+// front and reads the resulting bitmap, so this dispatcher is only used for
+// the three ordered methods.
+//
+// Slider semantics:
+//   - 'threshold' mode: the slider IS the threshold. Existing behavior is
+//     preserved: higher slider = more dark pixels pass = darker result.
+//   - Dither modes: the slider is a "brightness" control. Slider LEFT (low
+//     value) = darker result (more pixels burn). Slider RIGHT (high value)
+//     = lighter result (fewer pixels burn). We invert the bias to get the
+//     effective threshold the dither functions compare against.
+function shouldBurn(ditherMode, lum, x, y, bias) {
+    if (ditherMode === 'threshold') return ditherThreshold(lum, x, y, bias);
+    const t = 255 - bias;   // invert: low slider → high threshold → more burns
+    if (ditherMode === 'bayer4') return ditherBayer4(lum, x, y, t);
+    if (ditherMode === 'bluenoise') return ditherBluenoise(lum, x, y, t);
+    // Unknown mode = fall back to threshold behavior
+    return ditherThreshold(lum, x, y, bias);
+}
+
+// Get the raw binary mask for any dither mode at a given canvas size.
+// For 'floydsteinberg' this runs the error-diffusion pass once and returns
+// a typed-array bitmap; for the ordered modes it returns null (raster.js
+// calls shouldBurn() per pixel instead). Used by processSource() and
+// generateCoords() so both paths share the same FS state.
+//
+// The same bias inversion as shouldBurn() applies: in dither modes the
+// slider is brightness (left=dark), so we pass `255 - bias` as the
+// threshold to ditherFloydSteinberg().
+function buildDitherBitmap(ditherMode, srcData, w, h, bias) {
+    if (ditherMode === 'floydsteinberg') {
+        return ditherFloydSteinberg(srcData, w, h, 255 - bias);
+    }
+    return null;
+}
+
+function processSource() {
             if (currentMode === 'draw') return;
             const isInverted = document.getElementById(currentMode === 'text' ? 'invertOutputT' : 'invertOutputI').checked;
-            sourceCtx.fillStyle = "#ffffff"; sourceCtx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+            sourceCtx.fillStyle = "#ffffff"; sourceCtx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
             if (currentMode === 'text') {
                 const text = document.getElementById('textInput').value;
@@ -641,36 +1296,58 @@
                 const lines = text.split('\n');
                 sourceCtx.fillStyle = "#000000"; sourceCtx.font = `bold ${fontSize}px sans-serif`;
                 sourceCtx.textAlign = "center"; sourceCtx.textBaseline = "middle";
-                const startY = (CANVAS_SIZE / 2) - (((lines.length - 1) * (fontSize * 1.1)) / 2) + contentOffsetY;
-                lines.forEach((line, i) => sourceCtx.fillText(line, (CANVAS_SIZE / 2) + contentOffsetX, startY + (i * fontSize * 1.1)));
+                const startY = (CANVAS_H / 2) - (((lines.length - 1) * (fontSize * 1.1)) / 2) + contentOffsetY;
+                lines.forEach((line, i) => sourceCtx.fillText(line, (CANVAS_W / 2) + contentOffsetX, startY + (i * fontSize * 1.1)));
             }
             else if (currentMode === 'image' && currentImage) {
                 const drawSize = parseInt(document.getElementById('zoom').value);
                 const aspect = currentImage.width / currentImage.height;
                 let drawW = drawSize, drawH = drawSize;
                 if (aspect > 1) drawH = drawW / aspect; else drawW = drawH * aspect;
-                sourceCtx.drawImage(currentImage, ((CANVAS_SIZE - drawW) / 2) + contentOffsetX, ((CANVAS_SIZE - drawH) / 2) + contentOffsetY, drawW, drawH);
+                sourceCtx.drawImage(currentImage, ((CANVAS_W - drawW) / 2) + contentOffsetX, ((CANVAS_H - drawH) / 2) + contentOffsetY, drawW, drawH);
             }
 
-            const data = sourceCtx.getImageData(0, 0, CANVAS_SIZE, CANVAS_SIZE).data;
+            const data = sourceCtx.getImageData(0, 0, CANVAS_W, CANVAS_H).data;
             const threshold = parseInt(document.getElementById(currentMode === 'text' ? 'thresholdT' : 'thresholdI').value);
-            previewCtx.fillStyle = "#000"; previewCtx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE); previewCtx.fillStyle = "#0f0";
+            previewCtx.fillStyle = "#000"; previewCtx.fillRect(0, 0, CANVAS_W, CANVAS_H); previewCtx.fillStyle = "#0f0";
+
+            // Image-mode dithering dispatch. Only image mode uses dithering —
+            // text mode stays as a hard threshold (dithering text buys nothing
+            // and wastes upload time on extra transitions).
+            let ditherMode = 'threshold';
+            if (currentMode === 'image') {
+                const el = document.getElementById('ditherMode');
+                if (el) ditherMode = el.value;
+            }
+            // For Floyd-Steinberg, run the error diffusion once over the whole
+            // buffer; the serpentine walker reads the precomputed bitmap.
+            const fsBitmap = (ditherMode === 'floydsteinberg')
+                ? buildDitherBitmap(ditherMode, data, CANVAS_W, CANVAS_H, threshold)
+                : null;
 
             let gcode = [];
-            for (let y = 0; y < CANVAS_SIZE; y++) {
+            for (let y = 0; y < CANVAS_H; y++) {
                 let isEven = (y % 2 === 0); let burning = false;
-                for (let i = 0; i < CANVAS_SIZE; i++) {
-                    let px = isEven ? i : (CANVAS_SIZE - 1 - i);
-                    let idx = (y * CANVAS_SIZE + px) * 4;
-                    let isDark = (data[idx] * 0.299 + data[idx + 1] * 0.587 + data[idx + 2] * 0.114) < threshold;
+                for (let i = 0; i < CANVAS_W; i++) {
+                    let px = isEven ? i : (CANVAS_W - 1 - i);
+                    let idx = (y * CANVAS_W + px) * 4;
+                    let lum = data[idx] * 0.299 + data[idx + 1] * 0.587 + data[idx + 2] * 0.114;
+                    let isDark;
+                    if (fsBitmap) {
+                        isDark = fsBitmap[y][px] === 1;
+                    } else if (ditherMode !== 'threshold' && currentMode === 'image') {
+                        isDark = shouldBurn(ditherMode, lum, px, y, threshold);
+                    } else {
+                        isDark = lum < threshold;
+                    }
                     if (isInverted) isDark = !isDark;
                     if (isDark) previewCtx.fillRect(px, y, 1, 1);
 
-                    let X = px - OFFSET; let Y = OFFSET - y;
+                    let X = px - OFFSET_X; let Y = OFFSET_Y - y;
                     if (isDark && !burning) { burning = true; gcode.push(`G0 X${X} Y${Y}`); }
                     else if (!isDark && burning) { burning = false; gcode.push(`G1 X${isEven ? X - 1 : X + 1} Y${Y}`); }
                 }
-                if (burning) gcode.push(`G1 X${isEven ? OFFSET : -OFFSET} Y${OFFSET - y}`);
+                if (burning) gcode.push(`G1 X${isEven ? OFFSET_X : -OFFSET_X} Y${OFFSET_Y - y}`);
             }
             document.getElementById('gcodeOutput').value = gcode.join("\n");
         }
@@ -679,37 +1356,58 @@
         function generateCoords(reverseY) {
             const isInverted = document.getElementById(currentMode === 'text' ? 'invertOutputT' : 'invertOutputI').checked;
             const threshold = parseInt(document.getElementById(currentMode === 'text' ? 'thresholdT' : 'thresholdI').value);
-            const srcData = sourceCtx.getImageData(0, 0, CANVAS_SIZE, CANVAS_SIZE).data;
+            const srcData = sourceCtx.getImageData(0, 0, CANVAS_W, CANVAS_H).data;
+
+            // Same dithering dispatch as processSource() — image-only, text
+            // stays as a hard threshold. buildDitherBitmap keeps the FS pass
+            // consistent across both functions so preview and stream match.
+            let ditherMode = 'threshold';
+            if (currentMode === 'image') {
+                const el = document.getElementById('ditherMode');
+                if (el) ditherMode = el.value;
+            }
+            const fsBitmap = (ditherMode === 'floydsteinberg')
+                ? buildDitherBitmap(ditherMode, srcData, CANVAS_W, CANVAS_H, threshold)
+                : null;
+
             let coords = [];
 
-            for (let row = 0; row < CANVAS_SIZE; row++) {
-                let y = reverseY ? (CANVAS_SIZE - 1 - row) : row;
+            for (let row = 0; row < CANVAS_H; row++) {
+                let y = reverseY ? (CANVAS_H - 1 - row) : row;
                 let isEven = (row % 2 === 0);
                 let lightShouldBeOn = false;
 
-                for (let i = 0; i < CANVAS_SIZE; i++) {
-                    let px = isEven ? i : (CANVAS_SIZE - 1 - i);
-                    let idx = (y * CANVAS_SIZE + px) * 4;
-                    let isDark = (srcData[idx] * 0.299 + srcData[idx + 1] * 0.587 + srcData[idx + 2] * 0.114) < threshold;
+                for (let i = 0; i < CANVAS_W; i++) {
+                    let px = isEven ? i : (CANVAS_W - 1 - i);
+                    let idx = (y * CANVAS_W + px) * 4;
+                    let isDark;
+                    if (fsBitmap) {
+                        isDark = fsBitmap[y][px] === 1;
+                    } else if (ditherMode !== 'threshold' && currentMode === 'image') {
+                        let lum = srcData[idx] * 0.299 + srcData[idx + 1] * 0.587 + srcData[idx + 2] * 0.114;
+                        isDark = shouldBurn(ditherMode, lum, px, y, threshold);
+                    } else {
+                        isDark = (srcData[idx] * 0.299 + srcData[idx + 1] * 0.587 + srcData[idx + 2] * 0.114) < threshold;
+                    }
                     let activeGlowPixel = isInverted ? !isDark : isDark;
 
-                    let X = px - OFFSET; let Y = OFFSET - y;
+                    let X = px - OFFSET_X; let Y = OFFSET_Y - y;
 
                     if (activeGlowPixel && !lightShouldBeOn) {
                         coords.push({ nx: X, ny: Y, lzr: 0 });
                         coords.push({ nx: X, ny: Y, lzr: 1 });
                         lightShouldBeOn = true;
                     } else if (!activeGlowPixel && lightShouldBeOn) {
-                        let lastX = isEven ? (px - 1) - OFFSET : (px + 1) - OFFSET;
+                        let lastX = isEven ? (px - 1) - OFFSET_X : (px + 1) - OFFSET_X;
                         coords.push({ nx: lastX, ny: Y, lzr: 1 });
                         coords.push({ nx: lastX, ny: Y, lzr: 0 });
                         lightShouldBeOn = false;
                     }
                 }
                 if (lightShouldBeOn) {
-                    let lastX = isEven ? (CANVAS_SIZE - 1) - OFFSET : -OFFSET;
-                    coords.push({ nx: lastX, ny: OFFSET - y, lzr: 1 });
-                    coords.push({ nx: lastX, ny: OFFSET - y, lzr: 0 });
+                    let lastX = isEven ? (CANVAS_W - 1) - OFFSET_X : -OFFSET_X;
+                    coords.push({ nx: lastX, ny: OFFSET_Y - y, lzr: 1 });
+                    coords.push({ nx: lastX, ny: OFFSET_Y - y, lzr: 0 });
                 }
             }
             return coords;
@@ -719,11 +1417,10 @@
             const pattern = document.getElementById('genPattern').value;
             const loops = parseInt(document.getElementById('loopsSlider').value);
             const totalPoints = parseInt(document.getElementById('pointsSlider').value);
-            const maxRadius = OFFSET - 5;
+            const maxRadius = Math.min(OFFSET_X, OFFSET_Y) - 5;
 
             let originalCoords = [];
 
-            // --- Helper: scale all raw coordinates to fit maxRadius (two‑pass) ---
             function scaleToFit(rawPoints) {
                 let maxExtent = 0;
                 rawPoints.forEach(p => {
@@ -738,7 +1435,7 @@
             }
 
             for (let i = 0; i < totalPoints; i++) {
-                let t = i / (totalPoints - 1);   // 0 .. 1
+                let t = i / (totalPoints - 1);
                 let xVal, yVal;
 
                 if (pattern === 'spiral') {
@@ -749,13 +1446,13 @@
                 }
                 else if (pattern === 'wave') {
                     const margin = 5;
-                    const rangeX = 2 * OFFSET - margin * 2;
-                    const rangeY = rangeX;
-                    xVal = Math.round(-OFFSET + margin + t * rangeX);
-                    let yLinear = -OFFSET + margin + t * rangeY;
-                    let amplitude = Math.min(CANVAS_SIZE * 0.3, OFFSET - margin);
+                    const rangeX = 2 * OFFSET_X - margin * 2;
+                    const rangeY = 2 * OFFSET_Y - margin * 2;
+                    xVal = Math.round(-OFFSET_X + margin + t * rangeX);
+                    let yLinear = -OFFSET_Y + margin + t * rangeY;
+                    let amplitude = Math.min(CANVAS_H * 0.3, OFFSET_Y - margin);
                     yVal = Math.round(yLinear + Math.sin(t * loops * 2 * Math.PI) * amplitude);
-                    yVal = Math.max(-OFFSET + margin, Math.min(OFFSET - margin, yVal));
+                    yVal = Math.max(-OFFSET_Y + margin, Math.min(OFFSET_Y - margin, yVal));
                 }
                 else if (pattern === 'spirograph') {
                     const R = maxRadius * 0.75;
@@ -785,25 +1482,19 @@
                     yVal = Math.round(maxRadius * Math.sin(b * t * 2 * Math.PI));
                 }
                 else if (pattern === 'epitrochoid') {
-                    const R = maxRadius * 0.6;                  // larger fixed circle
-                    const r = R * (0.4 + 0.15 * (loops % 1));   // rolling circle radius
-                    const d = r * 0.6;                          // pen distance (small hole)
-
-                    // FIX: Calculate the maximum theoretical extent of the entire curve ONCE
+                    const R = maxRadius * 0.6;
+                    const r = R * (0.4 + 0.15 * (loops % 1));
+                    const d = r * 0.6;
                     const globalMaxExtent = (R + r) + d;
                     const scale = globalMaxExtent > 0 ? maxRadius / globalMaxExtent : 1;
-
                     const theta = t * loops * 2 * Math.PI;
                     const cx = (R + r) * Math.cos(theta);
                     const cy = (R + r) * Math.sin(theta);
                     const angle = (R + r) / r * theta;
                     const rawX = cx - d * Math.cos(angle);
                     const rawY = cy - d * Math.sin(angle);
-
-                    // FIX: Apply the constant global scale factor uniformly to all points
                     xVal = Math.round(rawX * scale);
                     yVal = Math.round(rawY * scale);
-
                 }
                 else if (pattern === 'rose') {
                     const k = loops;
@@ -820,54 +1511,144 @@
                     yVal = Math.round(Math.cos(tButterfly) * factor * scale);
                 }
                 else if (pattern === 'harmonograph') {
-                    // ----- FIXED HARMONOGRAPH -----
-                    // Use a fixed total time (so the decay envelope looks full)
                     const totalTime = 12 * Math.PI;
                     const tTime = t * totalTime;
-
-                    // Frequencies scale with loops for density
-                    const f1 = 2.0 * loops;
-                    const f2 = 5.0 * loops;
-                    const f3 = 3.0 * loops;
-                    const f4 = 4.0 * loops;
-
-                    // Damping rates (constant, so envelope is independent of loops)
+                    const f1 = 2.0 * loops, f2 = 5.0 * loops, f3 = 3.0 * loops, f4 = 4.0 * loops;
                     const d1 = 0.12, d2 = 0.15, d3 = 0.10, d4 = 0.13;
                     const p1 = 0, p2 = 1.3, p3 = 0.7, p4 = 2.0;
                     const A1 = 1.0, A2 = 0.5, A3 = 1.0, A4 = 0.6;
-
                     const rawX = A1 * Math.sin(f1 * tTime + p1) * Math.exp(-d1 * tTime) +
                         A2 * Math.sin(f2 * tTime + p2) * Math.exp(-d2 * tTime);
                     const rawY = A3 * Math.sin(f3 * tTime + p3) * Math.exp(-d3 * tTime) +
                         A4 * Math.sin(f4 * tTime + p4) * Math.exp(-d4 * tTime);
-
-                    // Store raw coords for later two‑pass scaling
                     if (!this._rawHarmono) this._rawHarmono = [];
                     this._rawHarmono.push({ x: rawX, y: rawY, lzr: (i === 0) ? 0 : 1 });
-                    continue;   // skip the push below, we'll process after the loop
+                    continue;
                 }
 
-                // First point is a travel move (laser off)
                 let lzrState = (i === 0) ? 0 : 1;
                 originalCoords.push({ x: xVal, y: yVal, lzr: lzrState });
             }
 
-            // Harmonograph post‑processing (two‑pass scale to fit)
             if (pattern === 'harmonograph' && this._rawHarmono) {
                 originalCoords = scaleToFit(this._rawHarmono);
                 delete this._rawHarmono;
             }
 
-            // Dual arrays – Turret A forward, Turret B reversed (identical laser states)
             let coordsA = [...originalCoords];
             let coordsB = [...originalCoords].reverse();
-            // let coordsB = [...originalCoords]
 
             jobStream = buildDualStream(coordsA, coordsB);
-
             drawVectorPreview(originalCoords);
             document.getElementById('statusMsg').innerText = `Toolpath ready (${jobStream.length} lines).`;
         }
+
+        // ===== Multi-worker SVG parser =====
+        // Workers use manual bezier math with arc-length LUT for accuracy
+        // matching getPointAtLength. Transforms applied to control points
+        // before sampling so arc-length is in transformed space.
+
+        let _workerPool = null;
+
+        function getWorkerPool() {
+            if (!_workerPool) {
+                const blob = new Blob([SVG_WORKER_CODE], { type: 'application/javascript' });
+                const url = URL.createObjectURL(blob);
+                const count = Math.min(4, navigator.hardwareConcurrency || 2);
+                _workerPool = [];
+                for (let i = 0; i < count; i++) _workerPool.push(new Worker(url));
+            }
+            return _workerPool;
+        }
+
+        // Parse SVG transform string into [a,b,c,d,e,f] matrix.
+        function parseTransform(str) {
+            if (!str) return [1,0,0,1,0,0];
+            let result = [1,0,0,1,0,0];
+            const re = /(translate|scale|rotate|matrix)\s*\(([^)]*)\)/gi;
+            let m;
+            while ((m = re.exec(str)) !== null) {
+                const op = m[1].toLowerCase();
+                const args = m[2].trim().split(/[\s,]+/).map(parseFloat);
+                let mat;
+                if (op === 'translate') mat = [1,0,0,1,args[0]||0,args[1]||0];
+                else if (op === 'scale') { const sx=args[0]!==undefined?args[0]:1; const sy=args.length>1?args[1]:sx; mat=[sx,0,0,sy,0,0]; }
+                else if (op === 'rotate') {
+                    const a=(args[0]||0)*Math.PI/180, c=Math.cos(a), s=Math.sin(a);
+                    if (args.length>=3) {
+                        const cx=args[1],cy=args[2];
+                        mat=matMul(matMul([1,0,0,1,cx,cy],[c,s,-s,c,0,0]),[1,0,0,1,-cx,-cy]);
+                    } else mat=[c,s,-s,c,0,0];
+                }
+                else if (op === 'matrix') mat=[args[0]||1,args[1]||0,args[2]||0,args[3]||1,args[4]||0,args[5]||0];
+                else continue;
+                result = matMul(result, mat);
+            }
+            return result;
+        }
+
+        function matMul(m1, m2) {
+            return [m1[0]*m2[0]+m1[2]*m2[1], m1[1]*m2[0]+m1[3]*m2[1],
+                    m1[0]*m2[2]+m1[2]*m2[3], m1[1]*m2[2]+m1[3]*m2[3],
+                    m1[0]*m2[4]+m1[2]*m2[5]+m1[4], m1[1]*m2[4]+m1[3]*m2[5]+m1[5]];
+        }
+
+        // Extract <path> elements with d attribute and effective transform
+        // (path's own + all ancestor <g> transforms).
+        // Skips <defs>, <metadata>, <sodipodi:*>, and other non-renderable
+        // sections — Inkscape Trace Bitmap files always include these, and
+        // paths inside them (markers, clip paths, metadata) must NOT be drawn.
+        function extractPathsWithTransforms(svgText) {
+            const results = [];
+            let stack = [[1,0,0,1,0,0]];
+            // Tags that open/close renderable vs non-renderable sections.
+            // We track a skipDepth: >0 means we're inside a non-renderable tag.
+            const tagRE = /<(\/?)(g|path|defs|metadata|sodipodi:[a-zA-Z:]+|title|desc|style|script)\b([^>]*)>/gi;
+            let m;
+            let skipDepth = 0;
+            while ((m = tagRE.exec(svgText)) !== null) {
+                const closing = m[1] === '/';
+                const tag = m[2].toLowerCase();
+                const attrs = m[3] || '';
+                // Self-closing tags like <defs/> or <sodipodi:namedview ... /> open and
+                // close immediately — they must NOT change skipDepth.
+                const selfClosing = /\/\s*$/.test(attrs);
+
+                // Non-renderable sections: defs, metadata, sodipodi, title, desc, style, script.
+                const nonRenderable = (tag === 'defs' || tag === 'metadata' ||
+                    tag.startsWith('sodipodi:') || tag === 'title' || tag === 'desc' ||
+                    tag === 'style' || tag === 'script');
+                if (nonRenderable) {
+                    if (!closing && !selfClosing) skipDepth++;   // only open if not self-closing
+                    else if (closing && skipDepth > 0) skipDepth--;
+                    continue;
+                }
+                if (skipDepth > 0) continue;   // inside a non-renderable section — skip
+
+                if (closing) {
+                    if (tag === 'g' && stack.length > 1) stack.pop();
+                    continue;
+                }
+                if (tag === 'g') {
+                    let tAttr = '';
+                    const tm = attrs.match(/\btransform\s*=\s*"([^"]*)"/i); if (tm) tAttr = tm[1];
+                    const tms = attrs.match(/\btransform\s*=\s*'([^']*)'/i); if (tms) tAttr = tms[1];
+                    stack.push(matMul(stack[stack.length-1], parseTransform(tAttr)));
+                } else if (tag === 'path') {
+                    let d = '';
+                    const dm = attrs.match(/\bd\s*=\s*"([^"]*)"/i); if (dm) d = dm[1];
+                    else { const dms = attrs.match(/\bd\s*=\s*'([^']*)'/i); if (dms) d = dms[1]; }
+                    if (!d) continue;
+                    let pAttr = '';
+                    const pm = attrs.match(/\btransform\s*=\s*"([^"]*)"/i); if (pm) pAttr = pm[1];
+                    const pms = attrs.match(/\btransform\s*=\s*'([^']*)'/i); if (pms) pAttr = pms[1];
+                    const eff = matMul(stack[stack.length-1], parseTransform(pAttr));
+                    results.push({ d: d, transform: eff });
+                }
+            }
+            return results;
+        }
+
         function loadSVGFile() {
             const fileInput = document.getElementById('svgLoader');
             if (!fileInput.files.length) return alert("Choose an SVG file first.");
@@ -875,139 +1656,147 @@
             const reader = new FileReader();
             reader.onload = function (e) {
                 const svgText = e.target.result;
-                const parser = new DOMParser();
-                const doc = parser.parseFromString(svgText, "image/svg+xml");
-                const paths = doc.querySelectorAll("path");
                 const density = parseInt(document.getElementById('svgDensity').value) || 2000;
 
-                let rawCoords = [];
-                let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+                const pathData = extractPathsWithTransforms(svgText);
+                if (pathData.length === 0) return alert("No <path> data found in SVG.");
 
-                // Pass 1: Find the bounding box of the entire SVG
-                paths.forEach(path => {
-                    const len = path.getTotalLength();
-                    const step = Math.max(1, Math.floor(len / density) || 1);
-                    for (let s = 0; s <= len; s += step) {
-                        let pt = path.getPointAtLength(s);
-                        rawCoords.push({ x: pt.x, y: pt.y });
-                        if (pt.x < minX) minX = pt.x;
-                        if (pt.y < minY) minY = pt.y;
-                        if (pt.x > maxX) maxX = pt.x;
-                        if (pt.y > maxY) maxY = pt.y;
+                document.getElementById('statusMsg').innerText = "Parsing SVG\u2026";
+                document.getElementById('statusMsg').style.color = "#ff0";
+
+                const pool = getWorkerPool();
+                const workerCount = Math.min(pool.length, pathData.length);
+
+                // Split paths round-robin, track original indices for ordered merge.
+                const chunks = [], chunkIdx = [];
+                for (let w = 0; w < workerCount; w++) { chunks.push([]); chunkIdx.push([]); }
+                for (let d = 0; d < pathData.length; d++) {
+                    chunks[d % workerCount].push(pathData[d]);
+                    chunkIdx[d % workerCount].push(d);
+                }
+
+                let completed = 0;
+                let allGroups = new Array(pathData.length);
+                let allLens = new Array(pathData.length);
+                let hasError = false;
+
+                for (let wi = 0; wi < workerCount; wi++) {
+                    const worker = pool[wi];
+                    const myIdx = chunkIdx[wi];
+                    worker.onmessage = function (ev) {
+                        if (hasError) return;
+                        if (ev.data.error) {
+                            hasError = true;
+                            alert("SVG parse error: " + ev.data.error);
+                            document.getElementById('statusMsg').innerText = "SVG parse failed.";
+                            document.getElementById('statusMsg').style.color = "red";
+                            return;
+                        }
+                        // Worker always returns groups.length === paths.length (Bug 4
+                        // fixed — never skips). Map each group back to its original index.
+                        for (let g = 0; g < ev.data.groups.length; g++) {
+                            allGroups[myIdx[g]] = ev.data.groups[g];
+                            allLens[myIdx[g]] = (ev.data.totalLens && ev.data.totalLens[g]) || 0;
+                        }
+                        completed++;
+                        let pct = Math.round((completed / workerCount) * 100);
+                        document.getElementById('statusMsg').innerText = `Parsing SVG\u2026 ${pct}%`;
+                        if (completed === workerCount) finishParse();
+                    };
+                    worker.postMessage({ paths: chunks[wi], density: density });
+                }
+
+                function finishParse() {
+                    // Flatten per-path subpath groups into a flat list of subpaths,
+                    // preserving path order. Each entry: {points: [...], totalLen: N}.
+                    let subpaths = [];
+                    for (let g = 0; g < allGroups.length; g++) {
+                        if (!allGroups[g]) continue;
+                        const totalLen = allLens[g] || 0;
+                        for (let sp = 0; sp < allGroups[g].length; sp++) {
+                            const pts = allGroups[g][sp];
+                            if (pts && pts.length > 0) subpaths.push({ points: pts, totalLen: totalLen });
+                        }
                     }
-                });
+                    if (subpaths.length === 0) {
+                        document.getElementById('statusMsg').innerText = "No path data found.";
+                        document.getElementById('statusMsg').style.color = "red";
+                        return;
+                    }
 
-                if (rawCoords.length === 0) return alert("No path data found.");
-
-                const svgWidth = maxX - minX;
-                const svgHeight = maxY - minY;
-                const margin = 10;
-
-                // Assuming CANVAS_SIZE is defined in your broader scope
-                const availableW = CANVAS_SIZE - margin * 2;
-                const availableH = CANVAS_SIZE - margin * 2;
-                const scale = Math.min(availableW / svgWidth, availableH / svgHeight);
-                const bboxCentreX = (minX + maxX) / 2;
-                const bboxCentreY = (minY + maxY) / 2;
-
-                let coordsWithMoves = [];
-
-                // Pass 2: GENERATE TURRET A COORDS (WITH GAP DETECTION)
-                paths.forEach(path => {
-                    const len = path.getTotalLength();
-                    const step = Math.max(1, Math.floor(len / density) || 1);
-
-                    let prevCanvasX = null;
-                    let prevCanvasY = null;
-
-                    for (let s = 0; s <= len; s += step) {
-                        let pt = path.getPointAtLength(s);
-                        let scaledX = (pt.x - bboxCentreX) * scale;
-                        let scaledY = (pt.y - bboxCentreY) * scale;
-                        let canvasX = Math.round(scaledX);
-                        let canvasY = Math.round(-scaledY);
-
-                        let lzrState = 1; // Default to ON (drawing)
-
-                        if (prevCanvasX === null) {
-                            // First point in a <path> tag -> move to start with laser OFF
-                            lzrState = 0;
-                        } else {
-                            // Check physical distance. If it's a massive jump, we crossed an invisible SVG gap.
-                            let dx = canvasX - prevCanvasX;
-                            let dy = canvasY - prevCanvasY;
-                            let dist = Math.sqrt(dx * dx + dy * dy);
-
-                            // Euclidean distance shouldn't exceed the scaled step length. 
-                            // We use 2.5x as a safe threshold to account for sharp curves.
-                            let expectedScaledStep = step * scale;
-                            if (dist > expectedScaledStep * 2.5) {
-                                lzrState = 0; // Turn laser OFF to jump the gap
-                            }
+                    // Bounding box from all subpath points.
+                    let minX=Infinity, minY=Infinity, maxX=-Infinity, maxY=-Infinity;
+                    for (let g = 0; g < subpaths.length; g++)
+                        for (let k = 0; k < subpaths[g].points.length; k++) {
+                            const p = subpaths[g].points[k];
+                            if (p.x<minX) minX=p.x; if (p.y<minY) minY=p.y;
+                            if (p.x>maxX) maxX=p.x; if (p.y>maxY) maxY=p.y;
                         }
 
-                        coordsWithMoves.push({ x: canvasX, y: canvasY, lzr: lzrState });
+                    const svgW = maxX-minX, svgH = maxY-minY;
+                    const margin = 10;
+                    const scale = Math.min((CANVAS_W-margin*2)/svgW, (CANVAS_H-margin*2)/svgH);
+                    const bcx = (minX+maxX)/2, bcy = (minY+maxY)/2;
 
-                        prevCanvasX = canvasX;
-                        prevCanvasY = canvasY;
+                    // Scale + gap detection + turret A.
+                    // Bug 1 fix: use step * scale (matching old DOM code) where
+                    // step = max(1, floor(totalLen / density)).
+                    // Bug 3 fix: reset prevX = null at EACH subpath so the first
+                    // point of every subpath is a travel move (laser off).
+                    let coordsA = [];
+                    for (let g = 0; g < subpaths.length; g++) {
+                        const sp = subpaths[g];
+                        const grp = sp.points;
+                        const step = Math.max(1, Math.floor(sp.totalLen / density) || 1);
+                        const expStep = step * scale;
+
+                        let prevX = null, prevY = null;   // reset per subpath
+                        for (let k = 0; k < grp.length; k++) {
+                            const cx = Math.round((grp[k].x-bcx)*scale);
+                            const cy = Math.round(-(grp[k].y-bcy)*scale);
+                            let lzr = 1;
+                            if (prevX === null) lzr = 0;
+                            else {
+                                const d = Math.sqrt((cx-prevX)**2 + (cy-prevY)**2);
+                                if (d > expStep * 2.5) lzr = 0;
+                            }
+                            coordsA.push({x:cx, y:cy, lzr:lzr});
+                            prevX = cx; prevY = cy;
+                        }
                     }
-                });
 
-                if (coordsWithMoves.length === 0) return alert("No path data after processing.");
-
-                // Pass 3: GENERATE TURRET B COORDS (WITH PROPER STATE REVERSAL)
-                let coordsA = [...coordsWithMoves];
-                let coordsB = [];
-                const N = coordsA.length - 1;
-
-                for (let i = 0; i <= N; i++) {
-                    let origIndex = N - i;
-                    let lzrB = 0;
-
-                    if (i === 0) {
-                        // The very first move for Turret B is always travel (laser OFF)
-                        lzrB = 0;
-                    } else {
-                        // Turret B must inherit the laser state of the segment it's traversing backwards
-                        lzrB = coordsA[origIndex + 1].lzr;
+                    if (coordsA.length === 0) {
+                        document.getElementById('statusMsg').innerText = "No coords after processing.";
+                        return;
                     }
 
-                    coordsB.push({
-                        x: coordsA[origIndex].x,
-                        y: coordsA[origIndex].y,
-                        lzr: lzrB
-                    });
+                    // Turret B reversal.
+                    const N = coordsA.length - 1;
+                    let coordsB = [];
+                    for (let i = 0; i <= N; i++) {
+                        const oi = N - i;
+                        coordsB.push({x:coordsA[oi].x, y:coordsA[oi].y, lzr: i>0 ? coordsA[oi+1].lzr : 0});
+                    }
+
+                    // Compile job stream.
+                    jobStream = [];
+                    for (let i = 0; i <= N; i++)
+                        jobStream.push(`S|${i}|${coordsA[i].x},${coordsA[i].y},${coordsA[i].lzr}|${coordsB[i].x},${coordsB[i].y},${coordsB[i].lzr}`);
+                    jobStream.push(`S|${N+1}|${coordsA[N].x},${coordsA[N].y},0|${coordsB[N].x},${coordsB[N].y},0`);
+                    jobStream.push(`S|${N+2}|0,0,0|0,0,0`);
+
+                    drawVectorPreview(coordsA);
+                    document.getElementById('statusMsg').innerText = `SVG ready (${jobStream.length} lines).`;
+                    document.getElementById('statusMsg').style.color = "#0f0";
                 }
-
-                // Pass 4: COMPILE JOB STREAM
-                const total = coordsA.length;
-                jobStream = []; // Assuming jobStream is defined in your broader scope
-
-                for (let i = 0; i < total; i++) {
-                    let A = coordsA[i];
-                    let B = coordsB[i];
-                    jobStream.push(`S|${i}|${A.x},${A.y},${A.lzr}|${B.x},${B.y},${B.lzr}`);
-                }
-
-                // Ensure lasers explicitly turn off at the very end
-                let lastA = coordsA[total - 1];
-                let lastB = coordsB[total - 1];
-                jobStream.push(`S|${total}|${lastA.x},${lastA.y},0|${lastB.x},${lastB.y},0`);
-
-                // Final park/home command
-                jobStream.push(`S|${total + 1}|0,0,0|0,0,0`);
-
-                drawVectorPreview(coordsA); // Passing coordsA so you preview the cleaned up path
-                document.getElementById('statusMsg').innerText = `SVG ready (${jobStream.length} lines).`;
             };
-
             reader.readAsText(fileInput.files[0]);
         }
 
-        const CHUNK_SIZE = 100;
+        const CHUNK_SIZE = 500;
         const ACK_TIMEOUT_MS = 2000;
         let ackTimer = null;
-        let lastChunkSent = null;  // the raw string sent, for retry
+        let lastChunkSent = null;  // the ArrayBuffer sent, for retry
 
         function clearAckTimer() {
             if (ackTimer) { clearTimeout(ackTimer); ackTimer = null; }
@@ -1057,7 +1846,6 @@
             document.getElementById('btnRepeat').style.display = 'none';
             document.getElementById('btnSend').innerText = "UPLOADING...";
             document.getElementById('statusMsg').innerText = `Uploading… 0% (0/${uploadTotal})`;
-            console.log(`startUpload: total=${uploadTotal}, first line: ${jobStream[0]}, last line: ${jobStream[uploadTotal-1]}`);
             ws.send("CLEAR");
             ws.send(`BEGIN|${uploadTotal}`);
             // Device replies ACK|0 -> protocol.js sends first chunk from seq 0.
@@ -1107,6 +1895,15 @@
             }
 
             // ---- TEXT / IMAGE (raster) ----
+            // If jobStream is already populated (e.g. from a loaded .laserjob
+            // file), use it directly instead of rebuilding from the current
+            // input. This prevents a loaded job from being overwritten by the
+            // default text/image rasterizer.
+            if (jobStream && jobStream.length > 0) {
+                startUpload();
+                return;
+            }
+
             try {
                 let coordsA = generateCoords(false);   // top-to-bottom
                 let coordsB = generateCoords(true);    // bottom-to-top
@@ -1130,24 +1927,51 @@
         }
 
         function sendNextChunk() {
-            // Sends one CHUNK_SIZE-line chunk starting at streamIndex. Called by
-            // protocol.js on ACK|<next_expected>. The device ACKs after each
-            // chunk; when streamIndex reaches uploadTotal, protocol.js sends GO.
+            // Sends one CHUNK_SIZE-move binary chunk starting at streamIndex.
+            // Called by protocol.js on ACK|<next_expected>. Binary format:
+            //   byte 0: version 0x01
+            //   uint32 LE: starting seq
+            //   uint16 LE: move count N
+            //   N x 9 bytes: int16 ax, int16 ay, int16 bx, int16 by, byte lasers
+            // ws.send(ArrayBuffer) transmits as a WS binary frame (opcode 0x2).
             if (!isStreaming || uploadPhase !== 'uploading') return;
 
-            let chunk = [];
             const startIdx = streamIndex;
+            let count = 0;
             for (let i = 0; i < CHUNK_SIZE && streamIndex < uploadTotal; i++, streamIndex++) {
-                chunk.push(jobStream[streamIndex]);
+                count++;
             }
 
-            if (chunk.length > 0) {
-                lastChunkSent = chunk.join('\n');
-                console.log(`Sending chunk [${startIdx} → ${streamIndex - 1}] (${chunk.length} lines)`);
-                ws.send(lastChunkSent);
+            if (count > 0) {
+                // Parse the S|i|ax,ay,al|bx,by,bl text lines from jobStream
+                // and pack into binary. Each move is 9 bytes + 7 byte header.
+                const buf = new ArrayBuffer(7 + count * 9);
+                const dv = new DataView(buf);
+                dv.setUint8(0, 0x01);              // version
+                dv.setUint32(1, startIdx, true);   // starting seq (LE)
+                dv.setUint16(5, count, true);      // move count (LE)
+
+                for (let i = 0; i < count; i++) {
+                    const line = jobStream[startIdx + i];
+                    // Parse S|seq|ax,ay,al|bx,by,bl
+                    const parts = line.split('|');
+                    const a = parts[2].split(',');
+                    const b = parts[3].split(',');
+                    const ax = parseInt(a[0]), ay = parseInt(a[1]), al = parseInt(a[2]);
+                    const bx = parseInt(b[0]), by = parseInt(b[1]), bl = parseInt(b[2]);
+                    const off = 7 + i * 9;
+                    dv.setInt16(off, ax, true);       // ax (LE)
+                    dv.setInt16(off + 2, ay, true);   // ay (LE)
+                    dv.setInt16(off + 4, bx, true);   // bx (LE)
+                    dv.setInt16(off + 6, by, true);   // by (LE)
+                    dv.setUint8(off + 8, (al & 1) | ((bl & 1) << 1));  // lasers packed
+                }
+
+                lastChunkSent = buf;
+                ws.send(buf);
                 let pct = Math.round((streamIndex / uploadTotal) * 100);
                 document.getElementById('statusMsg').innerText = `Uploading… ${pct}% (${streamIndex}/${uploadTotal})`;
-                startAckTimer();  // re-arm: if no ACK within timeout, resend
+                startAckTimer();
             }
         }
 
@@ -1207,6 +2031,93 @@
             return stream;
         }
 
+        // ===== Save / Load =====
+
+        function saveJob() {
+            if (!jobStream || jobStream.length === 0) return alert("No job stream built. Prepare a job first.");
+            const payload = {
+                version: 1,
+                mode: currentMode,
+                canvasW: CANVAS_W,
+                canvasH: CANVAS_H,
+                dither: (document.getElementById('ditherMode') || {}).value || 'threshold',
+                bias: parseInt((document.getElementById('thresholdI') || {}).value || 128),
+                invert: (document.getElementById('invertOutputI') || {}).checked || false,
+                jobStream: jobStream
+            };
+            const json = JSON.stringify(payload);
+            // Use a data: URI instead of a blob: URL. Chrome marks blob:
+            // downloads from HTTP pages as "insecure" and blocks them,
+            // leaving a .crdownload temp file. A data: URI with the MIME type
+            // and a download attribute is treated as a same-origin download
+            // and goes through without the insecure-content warning.
+            const dataUri = 'data:application/json;charset=utf-8,' + encodeURIComponent(json);
+            const a = document.createElement('a');
+            a.href = dataUri;
+            const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+            a.download = `laser-job-${ts}.laserjob`;
+            a.style.display = 'none';
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(() => document.body.removeChild(a), 100);
+            document.getElementById('statusMsg').innerText = `Saved ${jobStream.length} moves`;
+        }
+
+        function loadJob(file) {
+            if (!file) return;
+            const r = new FileReader();
+            r.onload = function (e) {
+                try {
+                    const payload = JSON.parse(e.target.result);
+                    if (!payload.jobStream || !Array.isArray(payload.jobStream)) throw new Error('Invalid format');
+                    jobStream = payload.jobStream;
+                    if (payload.canvasW && payload.canvasH) {
+                        const wIn = document.getElementById('canvasWidthInput');
+                        const hIn = document.getElementById('canvasHeightInput');
+                        if (wIn) { wIn.value = payload.canvasW; wIn.dispatchEvent(new Event('input')); }
+                        if (hIn) { hIn.value = payload.canvasH; hIn.dispatchEvent(new Event('input')); }
+                    }
+                    if (payload.dither) {
+                        const dEl = document.getElementById('ditherMode');
+                        if (dEl) dEl.value = payload.dither;
+                    }
+                    if (payload.bias !== undefined) {
+                        const tEl = document.getElementById('thresholdI');
+                        if (tEl) tEl.value = payload.bias;
+                    }
+                    if (payload.invert !== undefined) {
+                        const iEl = document.getElementById('invertOutputI');
+                        if (iEl) iEl.checked = payload.invert;
+                    }
+                    previewLoadedJob();
+                    document.getElementById('statusMsg').innerText = `Loaded ${jobStream.length} moves — press STREAM JOB`;
+                    document.getElementById('statusMsg').style.color = "#0f0";
+                } catch (err) {
+                    alert('Failed to load job: ' + err.message);
+                }
+            };
+            r.readAsText(file);
+            document.getElementById('jobFileInput').value = '';
+        }
+
+        // Parse the jobStream (S|seq|ax,ay,al|bx,by,bl text lines) back into
+        // turret A coords and draw the preview. Used by loadJob so the
+        // visualizer shows what will be streamed.
+        function previewLoadedJob() {
+            if (!jobStream || jobStream.length === 0) return;
+            let coords = [];
+            for (let i = 0; i < jobStream.length; i++) {
+                let line = jobStream[i];
+                if (!line.startsWith("S|")) continue;
+                let parts = line.split('|');
+                if (parts.length < 4) continue;
+                let a = parts[2].split(',');
+                let ax = parseInt(a[0]), ay = parseInt(a[1]), al = parseInt(a[2]);
+                coords.push({ x: ax, y: ay, lzr: al });
+            }
+            if (coords.length > 0) drawVectorPreview(coords);
+        }
+
         // --- WebSocket & Device Control ---
         let ws, jobStream = [], streamIndex = 0, isStreaming = false;
         let uploadTotal = 0, uploadPhase = null;  // null | 'uploading' | 'drawing'
@@ -1219,6 +2130,8 @@
                 document.getElementById('statusMsg').style.color = "#0f0";
                 // Request current config from ESP32 memory to populate UI
                 ws.send("GET_CFG");
+                // Resend LED settings so the device matches the UI after reconnect
+                sendLedSettings();
             };
             ws.onclose = () => {
                 clearAckTimer();
@@ -1353,6 +2266,13 @@
             document.getElementById('statusMsg').innerText = "Repeating last job… 0%";
             document.getElementById('statusMsg').style.color = "#0f0";
             ws.send("REPEAT");
+        }
+
+        function sendLedSettings() {
+            if (!ws || ws.readyState !== WebSocket.OPEN) return;
+            const mode = document.getElementById('ledMode').value;
+            const bright = parseInt(document.getElementById('ledBrightness').value);
+            ws.send(`LED|${mode}|${bright}`);
         }
     </script>
 </body>

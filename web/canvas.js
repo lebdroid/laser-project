@@ -1,12 +1,13 @@
         // --- Core Application Logic ---
-        let CANVAS_SIZE = 261; // Scaled up 30% per request
-        let OFFSET = Math.floor(CANVAS_SIZE / 2);
+        let CANVAS_W = 261, CANVAS_H = 261;
+        let OFFSET_X = Math.floor(CANVAS_W / 2);
+        let OFFSET_Y = Math.floor(CANVAS_H / 2);
 
         const sourceCanvas = document.getElementById('sourceCanvas'); const sourceCtx = sourceCanvas.getContext('2d');
         const previewCanvas = document.getElementById('previewCanvas'); const previewCtx = previewCanvas.getContext('2d');
 
-        sourceCanvas.width = CANVAS_SIZE; sourceCanvas.height = CANVAS_SIZE;
-        previewCanvas.width = CANVAS_SIZE; previewCanvas.height = CANVAS_SIZE;
+        sourceCanvas.width = CANVAS_W; sourceCanvas.height = CANVAS_H;
+        previewCanvas.width = CANVAS_W; previewCanvas.height = CANVAS_H;
 
         let currentMode = 'text', currentImage = null;
         let contentOffsetX = 0, contentOffsetY = 0;
@@ -14,16 +15,28 @@
         let drawHistory = [], isPenDown = false, isFirstPoint = false;
         let lastX = -999, lastY = -999, calX = 0, calY = 0;
 
-        document.getElementById('canvasSizeInput').addEventListener('input', (e) => {
-            document.getElementById('canvasSizeVal').innerText = e.target.value;
-            CANVAS_SIZE = parseInt(e.target.value);
-            OFFSET = Math.floor(CANVAS_SIZE / 2);
-            sourceCanvas.width = CANVAS_SIZE; sourceCanvas.height = CANVAS_SIZE;
-            previewCanvas.width = CANVAS_SIZE; previewCanvas.height = CANVAS_SIZE;
+        function resizeCanvases() {
+            sourceCanvas.width = CANVAS_W; sourceCanvas.height = CANVAS_H;
+            previewCanvas.width = CANVAS_W; previewCanvas.height = CANVAS_H;
+        }
+
+        document.getElementById('canvasWidthInput').addEventListener('input', (e) => {
+            document.getElementById('canvasWidthVal').innerText = e.target.value;
+            CANVAS_W = parseInt(e.target.value);
+            OFFSET_X = Math.floor(CANVAS_W / 2);
+            resizeCanvases();
             resetPosition();
         });
 
-        const triggers = ['textInput', 'fontSize', 'thresholdT', 'invertOutputT', 'zoom', 'thresholdI', 'invertOutputI'];
+        document.getElementById('canvasHeightInput').addEventListener('input', (e) => {
+            document.getElementById('canvasHeightVal').innerText = e.target.value;
+            CANVAS_H = parseInt(e.target.value);
+            OFFSET_Y = Math.floor(CANVAS_H / 2);
+            resizeCanvases();
+            resetPosition();
+        });
+
+        const triggers = ['textInput', 'fontSize', 'thresholdT', 'invertOutputT', 'zoom', 'thresholdI', 'invertOutputI', 'ditherMode'];
         triggers.forEach(id => {
             const el = document.getElementById(id);
             if (el) el.addEventListener('input', (e) => {
@@ -32,6 +45,22 @@
                 }
                 processSource();
             });
+        });
+
+        // When the dither mode changes, repurpose the slider's label between
+        // "Threshold" (hard cutoff, current behavior) and "Brightness" (the
+        // slider becomes a brightness bias for the dithering modes). Same
+        // slider, same range 1..255 — just a different semantic.
+        const ditherSel = document.getElementById('ditherMode');
+        if (ditherSel) ditherSel.addEventListener('change', () => {
+            const lbl = document.getElementById('threshLabelI');
+            if (lbl) {
+                const v = ditherSel.value;
+                lbl.innerHTML = (v === 'threshold')
+                    ? 'Threshold: <span id="threshValI">128</span>'
+                    : 'Brightness: <span id="threshValI">128</span>';
+            }
+            processSource();
         });
 
         document.getElementById('imageLoader').addEventListener('change', function (e) {
@@ -46,8 +75,8 @@
 
         function toggleInputMode() {
             currentMode = document.getElementById('inputType').value;
-            document.getElementById('textMode').style.display = currentMode === 'text' ? 'flex' : 'none';
-            document.getElementById('imageMode').style.display = currentMode === 'image' ? 'flex' : 'none';
+            document.getElementById('textMode').style.display = currentMode === 'text' ? 'block' : 'none';
+            document.getElementById('imageMode').style.display = currentMode === 'image' ? 'block' : 'none';
             document.getElementById('drawMode').style.display = currentMode === 'draw' ? 'block' : 'none';
             document.getElementById('calibrateMode').style.display = currentMode === 'calibrate' ? 'block' : 'none';
             document.getElementById('generativeMode').style.display = currentMode === 'generative' ? 'block' : 'none';
@@ -55,7 +84,7 @@
 
             previewCanvas.style.cursor = (currentMode === 'draw' || currentMode === 'calibrate') ? 'crosshair' : 'grab';
             if (currentMode === 'draw') processSource();
-            else if (currentMode === 'calibrate') { calX = OFFSET; calY = OFFSET; drawCalibrationCrosshair(calX, calY); }
+            else if (currentMode === 'calibrate') { calX = OFFSET_X; calY = OFFSET_Y; drawCalibrationCrosshair(calX, calY); }
             else if (currentMode === 'generative' && jobStream.length > 0) {
                 // Regenerate preview from existing stream? Actually we'll just show the last generated coords.
                 // But we can call drawVectorPreview with the originalCoords stored last time.
@@ -79,20 +108,20 @@
         function drawVectorPreview(coordArray) {
             const ctx = previewCtx;
             ctx.fillStyle = "#111";
-            ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+            ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
             // Centre crosshair
             ctx.strokeStyle = "#050";
             ctx.lineWidth = 1;
             ctx.beginPath();
-            ctx.moveTo(OFFSET, 0); ctx.lineTo(OFFSET, CANVAS_SIZE);
-            ctx.moveTo(0, OFFSET); ctx.lineTo(CANVAS_SIZE, OFFSET);
+            ctx.moveTo(OFFSET_X, 0); ctx.lineTo(OFFSET_X, CANVAS_H);
+            ctx.moveTo(0, OFFSET_Y); ctx.lineTo(CANVAS_W, OFFSET_Y);
             ctx.stroke();
 
             if (!coordArray || coordArray.length === 0) return;
 
             function toCanvas(pt) {
-                return { px: pt.x + OFFSET, py: OFFSET - pt.y };
+                return { px: pt.x + OFFSET_X, py: OFFSET_Y - pt.y };
             }
 
             // DRAW LOGIC:
@@ -142,8 +171,8 @@
             if (currentMode === 'draw') { if (isPenDown) executeDraw(e); }
             else if (isDragging) {
                 const rect = previewCanvas.getBoundingClientRect();
-                contentOffsetX += ((e.clientX - dragStartX) * (CANVAS_SIZE / rect.width));
-                contentOffsetY += ((e.clientY - dragStartY) * (CANVAS_SIZE / rect.height));
+                contentOffsetX += ((e.clientX - dragStartX) * (CANVAS_W / rect.width));
+                contentOffsetY += ((e.clientY - dragStartY) * (CANVAS_H / rect.height));
                 dragStartX = e.clientX; dragStartY = e.clientY;
                 processSource();
             }
@@ -157,9 +186,9 @@
             const step = 5;
             switch (e.key) {
                 case 'ArrowUp': calY = Math.max(0, calY - step); break;
-                case 'ArrowDown': calY = Math.min(CANVAS_SIZE - 1, calY + step); break;
+                case 'ArrowDown': calY = Math.min(CANVAS_H - 1, calY + step); break;
                 case 'ArrowLeft': calX = Math.max(0, calX - step); break;
-                case 'ArrowRight': calX = Math.min(CANVAS_SIZE - 1, calX + step); break;
+                case 'ArrowRight': calX = Math.min(CANVAS_W - 1, calX + step); break;
                 default: return;
             }
             e.preventDefault();
@@ -169,17 +198,17 @@
 
         function executeCalibrate(e) {
             const rect = previewCanvas.getBoundingClientRect();
-            let px = Math.floor((e.clientX - rect.left) * (CANVAS_SIZE / rect.width));
-            let py = Math.floor((e.clientY - rect.top) * (CANVAS_SIZE / rect.height));
-            if (px < 0 || py < 0 || px >= CANVAS_SIZE || py >= CANVAS_SIZE) return;
+            let px = Math.floor((e.clientX - rect.left) * (CANVAS_W / rect.width));
+            let py = Math.floor((e.clientY - rect.top) * (CANVAS_H / rect.height));
+            if (px < 0 || py < 0 || px >= CANVAS_W || py >= CANVAS_H) return;
             calX = px; calY = py; drawCalibrationCrosshair(calX, calY); sendJogFromCrosshair();
         }
 
         function drawCalibrationCrosshair(x, y) {
-            previewCtx.fillStyle = "#111"; previewCtx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+            previewCtx.fillStyle = "#111"; previewCtx.fillRect(0, 0, CANVAS_W, CANVAS_H);
             previewCtx.strokeStyle = "#050"; previewCtx.lineWidth = 1;
-            previewCtx.beginPath(); previewCtx.moveTo(OFFSET, 0); previewCtx.lineTo(OFFSET, CANVAS_SIZE); previewCtx.stroke();
-            previewCtx.beginPath(); previewCtx.moveTo(0, OFFSET); previewCtx.lineTo(CANVAS_SIZE, OFFSET); previewCtx.stroke();
+            previewCtx.beginPath(); previewCtx.moveTo(OFFSET_X, 0); previewCtx.lineTo(OFFSET_X, CANVAS_H); previewCtx.stroke();
+            previewCtx.beginPath(); previewCtx.moveTo(0, OFFSET_Y); previewCtx.lineTo(CANVAS_W, OFFSET_Y); previewCtx.stroke();
 
             previewCtx.strokeStyle = "#f00"; previewCtx.lineWidth = 2;
             previewCtx.beginPath(); previewCtx.arc(x, y, 6, 0, Math.PI * 2); previewCtx.stroke();
@@ -187,16 +216,16 @@
             previewCtx.beginPath(); previewCtx.moveTo(x, y - 10); previewCtx.lineTo(x, y + 10); previewCtx.stroke();
         }
 
-        function sendJogFromCrosshair() { sendFast(`G0 X${calX - OFFSET} Y${OFFSET - calY}`); }
-        function calibrateSetZero() { sendFast('HOME'); calX = OFFSET; calY = OFFSET; if (currentMode === 'calibrate') { drawCalibrationCrosshair(calX, calY); sendJogFromCrosshair(); } }
+        function sendJogFromCrosshair() { sendFast(`G0 X${calX - OFFSET_X} Y${OFFSET_Y - calY}`); }
+        function calibrateSetZero() { sendFast('HOME'); calX = OFFSET_X; calY = OFFSET_Y; if (currentMode === 'calibrate') { drawCalibrationCrosshair(calX, calY); sendJogFromCrosshair(); } }
 
         function executeDraw(e) {
             const rect = previewCanvas.getBoundingClientRect();
-            let px = Math.floor((e.clientX - rect.left) * (CANVAS_SIZE / rect.width));
-            let py = Math.floor((e.clientY - rect.top) * (CANVAS_SIZE / rect.height));
-            if (px < 0 || py < 0 || px >= CANVAS_SIZE || py >= CANVAS_SIZE) return;
+            let px = Math.floor((e.clientX - rect.left) * (CANVAS_W / rect.width));
+            let py = Math.floor((e.clientY - rect.top) * (CANVAS_H / rect.height));
+            if (px < 0 || py < 0 || px >= CANVAS_W || py >= CANVAS_H) return;
 
-            let X = px - OFFSET; let Y = OFFSET - py;
+            let X = px - OFFSET_X; let Y = OFFSET_Y - py;
             if (!isFirstPoint && Math.hypot(X - lastX, Y - lastY) < 3) return;
 
             if (isFirstPoint) { previewCtx.fillStyle = "#0f0"; previewCtx.fillRect(px, py, 2, 2); }
@@ -208,4 +237,11 @@
             if (drawHistory.length > 0) document.getElementById('gcodeOutput').value = drawHistory.join("\n");
         }
 
-        function clearGrid() { previewCtx.fillStyle = "#000"; previewCtx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE); drawHistory = []; document.getElementById('gcodeOutput').value = ""; }
+        function clearGrid() {
+            previewCtx.fillStyle = "#000"; previewCtx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+            drawHistory = [];
+            jobStream = [];
+            document.getElementById('gcodeOutput').value = "";
+            const el = document.getElementById('statusMsg');
+            if (el) { el.innerText = "Canvas cleared."; el.style.color = "#aaa"; }
+        }

@@ -91,6 +91,7 @@ def read_ws_frame(conn):
         if header is None:
             return None
         b1, b2 = header[0], header[1]
+        opcode = b1 & 0x0F
         masked = b2 & 0x80
         length = b2 & 0x7F
         
@@ -108,7 +109,7 @@ def read_ws_frame(conn):
             if ext is None:
                 return None
             length = struct.unpack(">Q", ext)[0]
-            
+
         mask = _recv_exact(conn, 4) if masked else None
         if masked and mask is EOF:
             return EOF
@@ -125,15 +126,57 @@ def read_ws_frame(conn):
             unmasked = bytearray(length)
             for i in range(length):
                 unmasked[i] = payload[i] ^ mask[i % 4]
-            return unmasked.decode('utf-8')
-        return payload.decode('utf-8')
+            payload = bytes(unmasked)
+
+        # Dispatch by opcode:
+        #   0x1 = text frame -> decode utf-8, return string
+        #   0x2 = binary frame -> return raw bytes (caller checks isinstance)
+        #   0x8 = close -> return EOF so the server loop breaks and re-accepts
+        #   0x9 = ping -> auto-reply with pong (0xA) and return None (skip)
+        #   0xA = pong -> ignore (return None)
+        #   0x0 = continuation -> not supported, treat as EOF
+        if opcode == 0x1:
+            return payload.decode('utf-8')
+        elif opcode == 0x2:
+            return payload  # raw bytes
+        elif opcode == 0x8:
+            return EOF
+        elif opcode == 0x9:
+            try:
+                send_ws_frame_raw(conn, b'\x8a' + bytes([len(payload)]), payload)
+            except:
+                pass
+            return None
+        elif opcode == 0xA:
+            return None
+        else:
+            return EOF
     except:
         return None
+
+
+def send_ws_frame_raw(conn, header_bytes, payload):
+    """Send a raw WS frame (for pong replies). No mask, no encoding."""
+    try:
+        frame = header_bytes + payload
+        total = 0
+        while total < len(frame):
+            sent = conn.send(frame[total:])
+            if sent == 0:
+                break
+            total += sent
+    except:
+        pass
 
 def handle_frame(frame, conn, turrets):
     # Returns (waiting_for_data_or_None, should_break).
     # waiting_for_data: None = no change, True/False = set it.
     # should_break: True = break the WS loop (socket error).
+
+    # Binary frames (opcode 0x2) carry S| chunk data in compact binary form.
+    # Text frames (opcode 0x1) carry all control commands (BEGIN/GO/etc).
+    if isinstance(frame, bytes):
+        return _handle_binary_chunk(frame, conn)
 
     if frame.startswith("V|"):
         try:
@@ -158,6 +201,18 @@ def handle_frame(frame, conn, turrets):
 
     elif frame == "GET_CFG":
         send_ws_frame(conn, f"CFG|{json.dumps(config_store.SYS_CONFIG)}")
+        return (None, False)
+
+    elif frame.startswith("LED|"):
+        # LED|<mode>|<brightness> where mode = auto/off/rainbow, brightness = 0-100
+        try:
+            parts = frame.split('|')
+            mode = parts[1]
+            brightness = int(parts[2]) if len(parts) > 2 else 20
+            led.set_mode(mode)
+            led.set_brightness(brightness / 100.0)
+        except:
+            pass
         return (None, False)
 
     elif frame.startswith("BEGIN|"):
@@ -363,6 +418,83 @@ def _handle_s_chunk(frame, conn):
     else:
         nack = f"NACK|{expected}"
         print(f"[S_CHUNK] gap, sending {nack}")
+        for attempt in range(5):
+            if send_ws_frame(conn, nack):
+                break
+            time.sleep_ms(10)
+        return (None, False)
+
+
+def _handle_binary_chunk(frame, conn):
+    # Binary S| chunk format (hard cutover from text S| frames):
+    #   byte 0:       version = 0x01
+    #   uint32 LE:    starting seq (bytes 1-4)
+    #   uint16 LE:    move count N (bytes 5-6)
+    #   N x 9 bytes per move:
+    #     int16 LE:   ax
+    #     int16 LE:   ay
+    #     int16 LE:   bx
+    #     int16 LE:   by
+    #     byte:       bit 0 = laser A, bit 1 = laser B
+    #
+    # Only valid in LOADING/READY state (same as text S| chunks).
+    # On seq match: store all, advance, ACK|<next>. On duplicate: re-ACK.
+    # On gap: NACK|<expected>. ACKs/NACKs are still text frames.
+    if job.status()[0] not in (job.LOADING, job.READY):
+        return (False, False)
+
+    if len(frame) < 7:
+        return (None, False)
+
+    try:
+        version = frame[0]
+        if version != 0x01:
+            print(f"[BCHUNK] bad version {version}")
+            return (None, False)
+        start_seq = struct.unpack("<I", frame[1:5])[0]
+        count = struct.unpack("<H", frame[5:7])[0]
+    except:
+        return (None, False)
+
+    expected = state.last_received_seq + 1
+
+    if start_seq == expected:
+        # Store all moves
+        base = 7
+        for i in range(count):
+            off = base + i * 9
+            if off + 9 > len(frame):
+                print(f"[BCHUNK] truncated at move {i}")
+                break
+            ax = struct.unpack("<h", frame[off:off + 2])[0]
+            ay = struct.unpack("<h", frame[off + 2:off + 4])[0]
+            bx = struct.unpack("<h", frame[off + 4:off + 6])[0]
+            by = struct.unpack("<h", frame[off + 6:off + 8])[0]
+            lasers = frame[off + 8]
+            al = lasers & 0x01
+            bl = (lasers >> 1) & 0x01
+            job.store(start_seq + i, ax, ay, al, bx, by, bl)
+        job.advance_loaded(count)
+        state.last_received_seq = start_seq + count - 1
+        ack = f"ACK|{state.last_received_seq + 1}"
+        for attempt in range(5):
+            if send_ws_frame(conn, ack):
+                break
+            time.sleep_ms(10)
+        return (None, False)
+
+    elif start_seq <= state.last_received_seq:
+        # Duplicate chunk — re-ACK expected
+        ack = f"ACK|{expected}"
+        for attempt in range(5):
+            if send_ws_frame(conn, ack):
+                break
+            time.sleep_ms(10)
+        return (None, False)
+
+    else:
+        # Gap — NACK with expected seq
+        nack = f"NACK|{expected}"
         for attempt in range(5):
             if send_ws_frame(conn, nack):
                 break
