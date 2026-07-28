@@ -1,31 +1,36 @@
 # Wireless Dual-Laser Turret Controller
 
 MicroPython firmware for an **ESP32-S3-N16R8** (16 MB flash, 8 MB octal PSRAM)
-that drives two independent pan-and-tilt laser turrets over WiFi. A browser-based
-web UI lets you prepare jobs (text, image, freehand, generative patterns, SVG),
-upload them to the device, and control playback — all wirelessly.
+that drives two independent pan-and-tilt laser turrets over WiFi. Use the browser
+to prepare jobs (text, images, SVGs, freehand drawings, or generative patterns),
+upload them to the device, and play them back on a glow-in-the-dark canvas —
+all wirelessly.
 
 ---
 
 ## Features
 
-- **Dual turret control** — two steppers per turret and one laser each.
-  Each turret moves independently using Bresenham line interpolation.
-- **Pre-loaded jobs** — large job streams are uploaded to PSRAM-backed
-  buffers and played back WiFi-independently. Stop-and-wait ACK flow control
-  handles retransmission and gaps.
-- **REPEAT** — re-run the last completed job from its PSRAM buffer without
+- **Dual independent turrets** — two pan/tilt steppers, each with an on/off
+  laser diode. Mid-tones are achieved by spatial dithering (no PWM).
+- **Job types:**
+  - **Text engraving** — type text, pick a font size, raster to G-code.
+  - **Image dithering** — 4 modes: Threshold (binary), Bayer 4×4 (crosshatch),
+    Blue noise (film grain), Floyd–Steinberg (error diffusion). The slider
+    adjusts brightness bias in dither modes.
+  - **Freehand draw** — draw directly on the preview canvas.
+  - **Generative patterns** — spiral, wave, spirograph, Lissajous, rose,
+    butterfly, harmonograph, epitrochoid.
+  - **SVG files** — drop in any vector graphic; parsed client-side by a pool
+    of Web Workers for fast, accurate path sampling with arc‑length LUTs.
+- **Job buffer system** — upload large jobs to the device's PSRAM; playback
+  continues even if WiFi drops. **REPEAT** re-runs the last job without
   re-uploading.
-- **Live streaming** — legacy `S|` mode pushes individual moves directly to
-  turret queues with backpressure ACK.
-- **Manual console** — jog (`G0`), laser on/off (`M3`/`M5`), home (`HOME`),
-  unlock motors (`UNLOCK`), both turrets or per-turret.
-- **Per-direction calibration** — adjustable skew and scale factors per
-  turret, persisted to `config.json` on device.
-- **Web UI** — text rasterization, image rasterization, freehand draw,
-  generative patterns (spiral, spirograph, Lissajous, rose, butterfly,
-  harmonograph, etc.), SVG path loading, live visualizer.
-- **RGB LED status indicator** on the board (GPIO 48):
+- **Save / Load jobs** — download jobs as `.laserjob` files and reload them
+  later, restoring all settings.
+- **Calibration** — per-turret directional skew and scale factors adjusted
+  from the browser and persisted on the device.
+- **RGB LED indicator** (GPIO 48) — colour-coded status at a glance, with
+  adjustable mode and brightness from the web UI:
 
   | Color | Meaning |
   |-------|---------|
@@ -33,11 +38,11 @@ upload them to the device, and control playback — all wirelessly.
   | Blue | WebSocket connected |
   | Rainbow cycle | Job uploading |
   | Green | Drawing (job running) |
+  | Blue (or red if WS dropped) | Job complete |
 
-- **Watchdog** — each turret has a stuck detector that releases motors if no
-  progress is made for an extended period.
-- **Atomic config saves** — calibration writes to a temp file then renames,
-  surviving power loss without corruption.
+- **Canvas** — independent width and height sliders (101–501 px, step 2).
+- **Emergency stop** — one-click CLEAR that aborts the job, turns off lasers,
+  and releases motors.
 
 ---
 
@@ -46,10 +51,10 @@ upload them to the device, and control playback — all wirelessly.
 | Component | Note |
 |-----------|------|
 | ESP32-S3-DevKitC-1 N16R8 | 16 MB flash, 8 MB octal PSRAM. The PSRAM is required for the job buffer system. |
-| 2x pan stepper motors | 4-pin unipolar (e.g., 28BYJ-48 with ULN2003 driver). |
-| 2x tilt stepper motors | Same as above. |
-| 2x laser modules | Any GPIO-switched laser (driven via transistor or relay as needed). |
-| 2x stepper driver boards | ULN2003 for 5 V unipolar; or adapt for A4988/DRV8825 if using bipolar. |
+| 2× pan stepper motors | 4-pin unipolar (e.g., 28BYJ-48 with ULN2003 driver). |
+| 2× tilt stepper motors | Same as above. |
+| 2× laser modules | Any GPIO-switched laser (driven via transistor or relay as needed). |
+| 2× stepper driver boards | ULN2003 for 5V unipolar; or adapt for A4988/DRV8825 if using bipolar. |
 | Power supply | Adequate for your motors and lasers. |
 
 ---
@@ -60,14 +65,8 @@ Each turret has 4 pan pins, 4 tilt pins, and 1 laser pin. The pins drive the
 motor phases directly using an 8-step half-step sequence, so the driver board
 must accept 4 direct coil inputs (ULN2003-style).
 
-Pin assignments live in the `Turret(...)` constructor calls in `main.py`:
-
-```python
-turret_A = Turret("Top", [4, 5, 6, 7], [15, 16, 17, 18], 13, "A", lock_A)
-turret_B = Turret("Bottom", [9, 10, 11, 12], [42, 41, 40, 39], 14, "B", lock_B)
-```
-
-The arguments are: `Turret(name, pan_pins, tilt_pins, laser_pin, cfg_key, lock)`
+Pin assignments live in the `Turret(...)` constructor calls in `main.py`. To
+remap pins, edit those two lines and the `LED_PIN` constant in `led.py`.
 
 ### Turret A (Top)
 
@@ -103,116 +102,55 @@ The arguments are: `Turret(name, pan_pins, tilt_pins, laser_pin, cfg_key, lock)`
 |------|--------|
 | GPIO 48 | Built-in WS2812 RGB LED |
 
-### Changing the wiring
-
-To remap pins, edit the two `Turret(...)` lines in `main.py` and the `LED_PIN`
-constant in `led.py`. No other code touches pin numbers directly.
-
 ---
 
-## Software Setup
+## Quick Start
 
-Install the host tools (CPython on your computer, not the ESP32):
+### 1. Install host tools
 
 ```bash
 pip install -r requirements.txt
 ```
 
-This gives you `mpremote` (file transfer + reset) and `esptool` (firmware
-flashing).
+This installs `mpremote` (file transfer + reset) and `esptool` (firmware flashing).
 
----
+### 2. Flash MicroPython (SPIRAM build)
 
-## Flashing MicroPython Firmware (with PSRAM support)
-
-The ESP32-S3-N16R8 has 8 MB of **octal PSRAM**. A generic MicroPython build will
-not enable it. Use the SPIRAM-enabled build.
-
-### Step 1 — Download the firmware
-
-Download the ESP32-S3 SPIRAM (octal PSRAM) firmware from the MicroPython site:
-
-```
-https://micropython.org/download/ESP32_GENERIC_S3/
-```
-
-Look for a file named like:
-
-```
-ESP32_GENERIC_S3-SPIRAM_OCT-<date>-v<version>.bin
-```
-
-(`SPIRAM_OCT` is the key for octal PSRAM support.)
-
-### Step 2 — Erase the flash (first time only)
-
-Connect the ESP32-S3 via USB and find the serial port (e.g., `/dev/ttyUSB0`
-on Linux, `COM3` on Windows, `/dev/cu.usbmodem*` on macOS):
+Download the octal-PSRAM firmware from
+[micropython.org/download/ESP32_GENERIC_S3](https://micropython.org/download/ESP32_GENERIC_S3/)
+(file name contains `SPIRAM_OCT`). Connect the ESP32-S3 via USB, then:
 
 ```bash
-esptool.py --chip esp32s3 --port /dev/ttyUSB0 erase_flash
-```
-
-### Step 3 — Flash the MicroPython firmware
-
-```bash
-esptool.py --chip esp32s3 --port /dev/ttyUSB0 --baud 460800 write_flash -z 0 \
+esptool.py --chip esp32s3 --port /dev/ttyACM0 erase_flash
+esptool.py --chip esp32s3 --port /dev/ttyACM0 --baud 460800 write_flash -z 0 \
     ESP32_GENERIC_S3-SPIRAM_OCT-*.bin
 ```
 
-Wait for the write and verify to finish. On success the device resets into
-MicroPython.
+### 3. Set WiFi credentials
 
----
-
-## Flashing the Application Firmware
-
-### Step 1 — Configure WiFi
-
-Create `netconf.py` in the repo root with your WiFi credentials:
+Create `netconf.py` in the repo root (this file is gitignored):
 
 ```python
 SSID = "your_wifi_name"
 PASSWORD = "your_wifi_password"
 ```
 
-This file is gitignored — it will never be committed.
-
-### Step 2 — Upload everything
-
-Run the flash script:
+### 4. Upload the application
 
 ```bash
 bash tools/flash_firmware.sh
 ```
 
-This builds `index.html` from the `web/` sources, uploads all `.py` modules and
-`index.html`, then optionally uploads `config.json` (calibration) and
-`netconf.py` (WiFi) if you answer `y` to the prompts. The device resets
-automatically after upload.
+This builds `index.html` from the web sources, uploads all firmware files,
+and resets the device.
 
-For manual control, you can also upload files individually:
+### 5. Find the IP & open the web UI
 
 ```bash
-mpremote connect /dev/ttyUSB0 cp main.py config_store.py state.py turret.py \
-    ws.py server.py job.py led.py index.html : reset
+mpremote connect /dev/ttyACM0 exec 'import network; print(network.WLAN(network.STA_IF).ifconfig()[0])'
 ```
 
-Flash `netconf.py` separately on a new device:
-
-```bash
-mpremote connect /dev/ttyUSB0 cp netconf.py :
-```
-
-### Step 3 — Connect
-
-On boot the device joins your WiFi. Find its IP from the serial REPL:
-
-```bash
-mpremote connect /dev/ttyUSB0 soft_reset exec 'import network; print(network.WLAN(network.STA_IF).ifconfig()[0])'
-```
-
-Or check your router's DHCP table for the ESP. Open the IP in a browser:
+Or check your router's DHCP table. Open the IP in a browser:
 
 ```
 http://<esp32_ip>/
@@ -220,88 +158,102 @@ http://<esp32_ip>/
 
 ---
 
-## WiFi Configuration
+## Web UI Tour
 
-`netconf.py` holds the SSID and password:
+The interface is split into panels on a single page:
 
-```python
-SSID = "your_wifi_name"
-PASSWORD = "your_wifi_password"
+| Panel | What it does |
+|-------|-------------|
+| **Input Source** | Switch between Text, Image, SVG, Freehand Draw, Generative Patterns, and Live Calibrate modes. Adjust canvas width/height, dither mode, brightness bias, zoom, and invert. |
+| **Visualizer** | Shows the current artwork or toolpath preview with a centre crosshair and coordinate grid. |
+| **Controls** | Step speed slider, **STREAM JOB** (upload + play), **REPEAT LAST JOB**, **EMERGENCY STOP**, **SAVE JOB** / **LOAD JOB** (`.laserjob` files), and a live status message. |
+| **Manual Console** | Send G-code commands to turret A, B, or both: laser on/off (`M3`/`M5`), jog (`G0`), home (`HOME`), unlock (`UNLOCK`). |
+| **Calibration** | Per-turret directional skew (up/down/left/right) and per-direction scale factors. Values are sent to the device and persisted on change. |
+| **LED Status** | Mode dropdown (`Auto` / `Off` / `Rainbow`) and brightness slider (0–100%). Settings persist across WebSocket reconnects. |
+
+---
+
+## WebSocket Protocol Reference
+
+The device listens on port 80 and upgrades to WebSocket when it detects an
+`Upgrade: websocket` header. Clients that bypass the web UI can drive the
+turrets directly using this protocol.
+
+### Text commands (opcode 0x1)
+
+| From client | Effect |
+|-------------|--------|
+| `V\|<int>` | Set step interval in µs. Clamped to 200–100000. |
+| `CAL\|<turret>\|<dir>\|<val>` | Set calibration value, persist to `config.json`, reply `CFG\|<json>`. |
+| `GET_CFG` | Reply `CFG\|<json>` with current calibration. |
+| `LED\|<mode>\|<brightness>` | Set LED mode (`auto`/`off`/`rainbow`) and brightness (0–100). No reply. |
+| `BEGIN\|<total>` | Allocate PSRAM buffers for `<total>` move-pairs, enter LOADING state. Reply `ACK\|0` or `STAT\|ERROR\|mem` (OOM). |
+| `GO` | Start drawing from the buffer. Only valid from READY state (all chunks loaded). |
+| `REPEAT` | Re-run the last completed job from its existing buffer without re-uploading. Only valid from DONE state. |
+| `M\|<target>:<gcode>` | Manual control. `target` = `A` / `B` / `BOTH`. G-codes: `M3` laser on, `M5` laser off, `G0`/`G1 X.. Y..` jog, `HOME` zero+clear, `UNLOCK` stop+release. |
+| `CLEAR` | Abort everything: stop turrets, clear queues and buffers, lasers off, reply `ACK\|-1`. |
+
+### Binary frames (opcode 0x2)
+
+After `BEGIN`, move data is uploaded as binary frames (not text `S|` lines).
+Each frame packs multiple moves into a compact byte layout:
+
+```
+Header (7 bytes):
+  byte 0:       version = 0x01
+  uint32 LE:    starting sequence number
+  uint16 LE:    move count N (typically 500)
+
+Payload (N × 9 bytes per move):
+  int16 LE:     turret A X
+  int16 LE:     turret A Y
+  int16 LE:     turret B X
+  int16 LE:     turret B Y
+  byte:         bit 0 = laser A, bit 1 = laser B
 ```
 
-The device connects as a station (not AP mode). If the AP is down the server
-thread retries indefinitely — the steppers keep running from buffered jobs in
-the meantime.
+The device replies with `ACK|<next_expected_seq>` on success,
+`NACK|<expected>` on a gap, or re-`ACK|<expected>` on a duplicate (dedup).
+
+### Device replies (text frames)
+
+| Reply | When |
+|-------|------|
+| `ACK\|<seq>` | Chunk accepted, next expected sequence. |
+| `NACK\|<expected>` | Gap detected — client should backtrack. |
+| `CFG\|<json>` | Response to `GET_CFG` or `CAL|`. |
+| `STAT\|LOADING\|<n>\|<total>` | Upload progress. |
+| `STAT\|RUNNING\|<n>\|<total>` | Drawing progress. |
+| `STAT\|DONE\|<n>\|<total>` | Job complete (sent once per connection). |
+| `STAT\|ERROR\|mem` | Out-of-memory on `BEGIN`. |
 
 ---
 
-## Web UI
+## Building the Web UI
 
-The web UI is served from the device over HTTP (port 80). It includes:
+```bash
+python3 tools/build_html.py
+```
 
-- **Input source panel** — text engraving, image raster, freehand draw,
-  generative art patterns, SVG upload, live calibrate mode.
-- **Live visualizer** — shows the current artwork and toolpath.
-- **Wireless execution panel** — speed slider, dual-turret mode
-  (simultaneous or delayed follow), STREAM JOB button, EMERGENCY STOP,
-  REPEAT LAST JOB button.
-- **Manual console** — per-turret or both: laser on/off, jog, home, unlock.
-- **Calibration panel** — directional skew and per-direction scale factors
-  persisted to the device.
-
----
-
-## WebSocket Protocol (brief)
-
-The client speaks a text-WebSocket protocol to the device on port 80. Key
-commands:
-
-| Command | Effect |
-|---------|--------|
-| `V\|<int>` | Set step interval in microseconds. |
-| `BEGIN\|<total>` | Allocate PSRAM buffers, enter upload mode. |
-| `S\|<seq>\|...` | Upload a move chunk (after BEGIN). |
-| `GO` | Start drawing from the buffer. |
-| `REPEAT` | Re-run the last completed job from memory. |
-| `M\|<target>:<gcode>` | Manual control (jog, laser, home, unlock). |
-| `CAL\|<turret>\|<dir>\|<val>` | Update and persist calibration. |
-| `CLEAR` | Abort everything, release motors. |
-
-See `AGENTS.md` for the full protocol specification.
+This inlines `web/style.css` and concatenates the JS modules into
+`index.html`. Do not hand-edit `index.html` — always rebuild from sources.
 
 ---
 
 ## Project Structure
 
 ```
-main.py          Entry point — builds turrets, starts server, runs stepping loop
-config_store.py  Calibration load/save (atomic), DEFAULT_CONFIG
-state.py         Cross-thread globals (STEP_INTERVAL, last_received_seq)
-turret.py        Turret class — Bresenham movement, watchdog, motor release
-ws.py            WebSocket frame I/O and protocol handler
-server.py        WiFi join, HTTP serve, WS handshake, STAT/ACK loop
-job.py           Pre-loaded job state machine, PSRAM buffers, REPEAT
-led.py           WS2812 RGB LED status indicator
-netconf.py       WiFi credentials (gitignored, not in repo)
-config.json      Runtime calibration (persisted by device)
-web/             Browser UI sources (built into index.html)
-tools/           build_html.py, flash_firmware.sh
+main.py          config_store.py  state.py        turret.py
+ws.py            server.py        job.py          led.py
+netconf.py       config.json      index.html
+web/             tools/
 ```
 
----
+- `web/` — browser UI sources (canvas.js, dither.js, raster.js, toolpath.js,
+  stream.js, protocol.js, svg-worker.js, index.html, style.css)
+- `tools/` — build_html.py, flash_firmware.sh, gen_bluenoise.py
 
-## Building the Web UI
-
-`index.html` is generated from `web/` sources. Do not hand-edit it. After
-modifying any file in `web/`, rebuild:
-
-```bash
-python3 tools/build_html.py
-```
-
-This inlines `web/style.css` into `<style>` and concatenates the JS modules
-in a fixed load order (important for `let`/`const` temporal dead zone
-semantics — do not reorder without checking `tools/build_html.py`).
+See `AGENTS.md` for detailed firmware architecture and internals.
 
 ---
 
