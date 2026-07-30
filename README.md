@@ -121,10 +121,15 @@ Download the octal-PSRAM firmware from
 (file name contains `SPIRAM_OCT`). Connect the ESP32-S3 via USB, then:
 
 ```bash
-esptool.py --chip esp32s3 --port /dev/ttyACM0 erase_flash
-esptool.py --chip esp32s3 --port /dev/ttyACM0 --baud 460800 write_flash -z 0 \
+esptool.py --chip esp32s3 --port <port> erase_flash
+esptool.py --chip esp32s3 --port <port> --baud 460800 write_flash -z 0 \
     ESP32_GENERIC_S3-SPIRAM_OCT-*.bin
 ```
+
+> **Finding the port:**
+> - **Linux:** `ls /dev/ttyACM*` after connecting the device
+> - **Windows:** Device Manager → Ports (COM & LPT) → `USB Serial Device` (e.g. `COM3`)
+> - **macOS:** `ls /dev/cu.usbmodem*` or `/dev/cu.usbserial*`
 
 ### 3. Set WiFi credentials
 
@@ -138,16 +143,29 @@ PASSWORD = "your_wifi_password"
 ### 4. Upload the application
 
 ```bash
+# Linux / macOS
 bash tools/flash_firmware.sh
+
+# Windows (or any OS with Python)
+python tools/flash_firmware.py
 ```
 
 This builds `index.html` from the web sources, uploads all firmware files,
 and resets the device.
 
+The script will ask two questions:
+
+- **`Upload config.json?`** — Answer `y` only on **first-time setup**. This file
+  holds turret calibration; re-uploading it will **overwrite** any calibration
+  adjustments you've made from the web UI.
+- **`Upload netconf.py?`** — Answer `y` only the **first time** (or when you
+  change WiFi networks). It contains your SSID and password and rarely changes
+  after initial setup.
+
 ### 5. Find the IP & open the web UI
 
 ```bash
-mpremote connect /dev/ttyACM0 exec 'import network; print(network.WLAN(network.STA_IF).ifconfig()[0])'
+mpremote connect <port> exec 'import network; print(network.WLAN(network.STA_IF).ifconfig()[0])'
 ```
 
 Or check your router's DHCP table. Open the IP in a browser:
