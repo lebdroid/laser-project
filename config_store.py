@@ -3,23 +3,31 @@ import os
 
 
 DEFAULT_CONFIG = {
-    "A": {"up": 0.0, "down": 0.0, "right": 0.0, "left": 0.0,
-          "scale_x_pos": 1.0, "scale_x_neg": 1.0,
-          "scale_y_pos": 1.0, "scale_y_neg": 1.0},
-    "B": {"up": 0.0, "down": 0.0, "right": 0.0, "left": 0.0,
-          "scale_x_pos": 1.0, "scale_x_neg": 1.0,
-          "scale_y_pos": 1.0, "scale_y_neg": 1.0}
+    "canvas": [130, 130],
+    "A": {"corners": {"tr": [0, 0], "tl": [0, 0], "bl": [0, 0], "br": [0, 0]}},
+    "B": {"corners": {"tr": [0, 0], "tl": [0, 0], "bl": [0, 0], "br": [0, 0]}}
 }
 
 def load_config():
+    # Deep-merge a (possibly old or partial) config.json over the defaults.
+    # Unknown/stray keys from legacy skew files are intentionally dropped —
+    # only keys present in DEFAULT_CONFIG are carried over, and nested dicts
+    # are merged field-by-field. Returns DEFAULT_CONFIG on any error so a
+    # corrupt file can never crash the boot.
     try:
         with open('config.json', 'r') as f:
             loaded = json.load(f)
         out = {}
         for k, v in DEFAULT_CONFIG.items():
-            out[k] = dict(v)
-            if k in loaded:
-                out[k].update(loaded[k])
+            if isinstance(v, dict):
+                merged = dict(v)
+                if k in loaded and isinstance(loaded[k], dict):
+                    for sk in v:
+                        if sk in loaded[k]:
+                            merged[sk] = loaded[k][sk]
+                out[k] = merged
+            else:
+                out[k] = loaded.get(k, v)
         return out
     except:
         return DEFAULT_CONFIG

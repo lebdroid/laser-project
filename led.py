@@ -7,7 +7,8 @@ _ws_connected = False
 _last_rendered = None  # (state, hue) to skip redundant writes
 
 _rainbow_hue = 0
-RAINBOW_SPEED = 3  # update hue every N main-loop ticks
+_rainbow_tick = 0
+RAINBOW_SPEED = 2  # advance the rainbow hue every N main-loop ticks
 
 LED_PIN = 48  # ESP32-S3-DevKitC-1 built-in RGB LED
 
@@ -58,7 +59,7 @@ def set_state(state):
 
 
 def update():
-    global _rainbow_hue, _last_rendered
+    global _rainbow_hue, _rainbow_tick, _last_rendered
 
     # "off" mode: always dark, skip all state logic
     if _mode == "off":
@@ -69,22 +70,26 @@ def update():
 
     # "rainbow" mode: always cycle, ignore state-driven colors
     if _mode == "rainbow":
-        _rainbow_hue = (_rainbow_hue + 1) % 360
-        if _rainbow_hue % RAINBOW_SPEED == 0:
-            key = ("rainbow", _rainbow_hue)
-            if key != _last_rendered:
-                _last_rendered = key
-                _set_pixels(_hsv_to_rgb(_rainbow_hue, 1.0, 1.0))
+        _rainbow_tick += 1
+        if _rainbow_tick >= RAINBOW_SPEED:
+            _rainbow_tick = 0
+            _rainbow_hue = (_rainbow_hue + 1) % 360
+        key = ("rainbow", _rainbow_hue)
+        if key != _last_rendered:
+            _last_rendered = key
+            _set_pixels(_hsv_to_rgb(_rainbow_hue, 1.0, 1.0))
         return
 
     # "auto" mode: state-driven colors (existing behavior)
     if _state == "loading":
-        _rainbow_hue = (_rainbow_hue + 1) % 360
-        if _rainbow_hue % RAINBOW_SPEED == 0:
-            key = ("loading", _rainbow_hue)
-            if key != _last_rendered:
-                _last_rendered = key
-                _set_pixels(_hsv_to_rgb(_rainbow_hue, 1.0, 1.0))
+        _rainbow_tick += 1
+        if _rainbow_tick >= RAINBOW_SPEED:
+            _rainbow_tick = 0
+            _rainbow_hue = (_rainbow_hue + 1) % 360
+        key = ("loading", _rainbow_hue)
+        if key != _last_rendered:
+            _last_rendered = key
+            _set_pixels(_hsv_to_rgb(_rainbow_hue, 1.0, 1.0))
         return
 
     key = _state

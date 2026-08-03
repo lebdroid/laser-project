@@ -26,7 +26,7 @@ import os
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "web")
 
-JS_ORDER = ["canvas.js", "dither.js", "raster.js", "toolpath.js", "stream.js", "protocol.js"]
+JS_ORDER = ["canvas.js", "dither.js", "raster.js", "toolpath.js", "stream.js", "protocol.js", "calib.js"]
 
 
 def build():

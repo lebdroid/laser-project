@@ -32,12 +32,11 @@ Two threads:
   `STEP_INTERVAL = 3000 µs`) it advances whichever turret is currently moving by
   one Bresenham step. When a pre-loaded `job` is RUNNING it pulls the next
   `(x, y, laser)` triple from the PSRAM buffer; otherwise it dequeues from the
-  turret's live queue (legacy `M|`/`G0` commands).
+  turret's live queue (`M|`/`G0` commands).
 - **Server thread** (`server.py`, started via `_thread.start_new_thread`) —
   handles WiFi, listens on port 80, serves the web UI, performs the WS
   handshake, and dispatches frames to `ws.handle_frame()`. Sends progress
-  (`STAT|...`) and backpressure (`ACK|...`) frames while the client is
-  streaming or the job is running.
+  (`STAT|...`) and upload-ACK (`ACK|...`) frames while the job is running.
 
 Threading: separate per-turret locks (`lock_A`, `lock_B`) eliminate cross-turret
 deadlocks. Module-level globals in `state.py` (`STEP_INTERVAL`,
@@ -49,18 +48,19 @@ MicroPython — they don't need locks.
 ```
 main.py          Entry point — builds turrets, starts server thread, stepping loop
 config_store.py  Calibration load (deep-merged over defaults) + atomic save
+calib.py         Empirical 5-point corner map (4-triangle fan) per turret + raw-jog bypass
 state.py         Cross-thread globals
 turret.py        Turret class — Bresenham, watchdog, motor release queue flag
 server.py        WiFi + HTTP + WS handshake + STAT/ACK polling loop
-ws.py            WebSocket frame I/O + protocol handler (BEGIN/GO/REPEAT/S/M/CLEAR/LED/binary chunks)
+ws.py            WebSocket frame I/O + protocol handler (BEGIN/GO/REPEAT/M/CLEAR/LED/binary chunks)
 job.py           Pre-loaded job state machine + PSRAM buffers + REPEAT
 led.py           WS2812 RGB LED status indicator (GPIO 48) — mode + brightness
 netconf.py       WiFi SSID/PASSWORD (gitignored, local only — never commit)
 config.json      Runtime calibration (persisted on device by save_config atomic write)
 web/             Browser UI sources (canvas.js, dither.js, raster.js, toolpath.js,
-|                stream.js, protocol.js, svg-worker.js, index.html, style.css)
+|                stream.js, protocol.js, calib.js, svg-worker.js, index.html, style.css)
 |                Built into index.html by tools/build_html.py
-tools/           build_html.py, flash_firmware.sh, gen_bluenoise.py
+tools/           build_html.py, flash_firmware.sh, flash_firmware.py, gen_bluenoise.py
 ```
 
 ### Turret objects
@@ -68,8 +68,19 @@ tools/           build_html.py, flash_firmware.sh, gen_bluenoise.py
 `Turret(name, pan_pins, tilt_pins, laser_pin, cfg_key, thread_lock)`. Allocated
 in `main.py`, passed via a `turrets` dict keyed by `"A"` / `"B"`. Each turret:
 
-- Has its own per-direction calibration (skew + scale factors) in
-  `config_store.SYS_CONFIG[cfg_key]`. Applied in `set_target()`.
+- Has its own empirical calibration: measured `(pan, tilt)` step offsets at
+  the 4 physical corners (`config_store.SYS_CONFIG[cfg_key]["corners"]`),
+  applied in `set_target()` via `calib.map()` — a 4-triangle affine fan around
+  the shared Home anchor (step 0 = physical center). Normalized by the canvas
+  half-extents (`SYS_CONFIG["canvas"]`), so the map is resolution-independent.
+  When uncalibrated (all corners 0) the map is identity. `state.RAW_JOG=1`
+  (Wizard) bypasses the map during calibration so measurements aren't warped.
+- Home vs Go Home: `HOME` (set by the Wizard's "SET HOME" button) only zeroes
+  the counters without moving — it locks the anchor after the user has
+  manually aligned both beams. The Manual Console "GO HOME" button instead
+  physically re-drives the selected turret(s) back to the anchor via
+  `M|<t>:G0 X0 Y0` (Bresenham + map), which returns relative steppers to
+  wherever zero currently is (no limit switches).
 - Stepper output: 4 direct coil pins driven by an 8-phase half-step sequence
   (`SEQ` in `turret.py`).
 - Watchdog: per-turret `stuck_limit=100000` ticks with no axis progress; on
@@ -147,12 +158,11 @@ live `config.json`. `load_config()` deep-merges loaded values over
 
 Client → device frames come in two types:
 
-- **Text frames** (opcode 0x1): all control commands — `V|`, `CAL|`, `GET_CFG`,
-  `BEGIN|`, `GO`, `REPEAT`, `M|`, `CLEAR`, `LED|`. ACK/NACK/STAT/CFG replies
-  are also text.
-- **Binary frames** (opcode 0x2): `S|` move data only. Compact binary encoding
-  replaces the old text `S|seq|ax,ay,al|bx,by,bl` format for ~2.8x throughput
-  improvement.
+- **Text frames** (opcode 0x1): all control commands — `V|`, `GET_CFG`, `SETCAL|`,
+  `SETCANVAS|`, `RAW|`, `BEGIN|`, `GO`, `REPEAT`, `M|`, `CLEAR`, `LED|`. ACK/NACK/
+  STAT/CFG replies are also text.
+- **Binary frames** (opcode 0x2): `S|` move data only, in the compact binary
+  encoding described below.
 
 ### Binary chunk format
 
@@ -170,35 +180,36 @@ Payload (N x 9 bytes per move):
   byte:         bit 0 = laser A, bit 1 = laser B
 ```
 
-500 moves per chunk (vs old 100 text). ACKs/NACKs remain text frames so the
-client's ACK-parsing code doesn't change. The WS frame parser in `ws.py`
-dispatches by opcode: 0x1=text (decode utf-8), 0x2=binary (return raw bytes),
-0x8=close (return EOF), 0x9=ping (auto-pong + skip).
+500 moves per chunk. ACKs/NACKs remain text frames. The WS frame parser in
+`ws.py` dispatches by opcode: 0x1=text (decode utf-8), 0x2=binary (return raw
+bytes), 0x8=close (return EOF), 0x9=ping (auto-pong + skip).
 
 ### Text commands
 
 | From client | Effect |
 |-------------|--------|
 | `V\|<int>` | Set `state.STEP_INTERVAL` (µs). Clamped to 200–100000. |
-| `CAL\|<turret>\|<dir>\|<val>` | Set `SYS_CONFIG[turret][dir]`, persist to `config.json`, reply `CFG\|<json>`. |
 | `GET_CFG` | Reply `CFG\|<json>` with current config. |
+| `SETCAL\|<t>\|<corner>` | Read turret's current step position and persist it as that corner (`tr/tl/bl/br`), reply `CFG\|<json>`. |
+| `SETCANVAS\|<w>\|<h>` | Store canvas half-extents (`SYS_CONFIG["canvas"]`) so `calib.map()` normalizes correctly. No reply. |
+| `RAW\|<0/1>` | Toggle `state.RAW_JOG` — manual jog bypasses the calibration map while the wizard is measuring corners. |
 | `LED\|<mode>\|<brightness>` | Set LED mode (`auto`/`off`/`rainbow`) and brightness (0-100). No reply. |
 | `BEGIN\|<total>` | Allocate PSRAM buffers for `<total>` move-pairs, enter `LOADING`. If state is `DONE`, auto-clear first. Reply `ACK\|0` or `STAT\|ERROR\|mem` (OOM). |
 | (binary frame) | In `LOADING`/`READY`: store moves by seq, reply `ACK\|<next>` / `NACK\|<expected>` / dedup `ACK\|<expected>`. |
 | `GO` | `READY → RUNNING`. Ignored if not `READY`. |
 | `REPEAT` | `DONE → RUNNING` — re-run the last completed job from its existing PSRAM buffer without re-uploading. Resets both turret indices to 0. Ignored if not `DONE`. |
-| `M\|<targets>:<gcode>` | `targets` = `A` / `B` / `BOTH`. gcode: `M3`/`M5` laser on/off, `G0`/`G1 X.. Y..` queued move, `HOME` zero + clear, `UNLOCK` stop + release motors. |
+| `M\|<targets>:<gcode>` | `targets` = `A` / `B` / `BOTH`. gcode: `M3`/`M5` laser on/off, `G0`/`G1 X.. Y..` queued move, `HOME` zero + clear, `UNLOCK` stop + release all motors on both turrets (target ignored). |
 | `CLEAR` | Abort any job phase, stop both turrets, empty queues/buffers, lasers off, reset `last_received_seq`, reply `ACK\|-1`. |
 
-Device → client: `ACK\|<seq>` (upload flow control / legacy backpressure),
+Device → client: `ACK\|<seq>` (upload flow control),
 `NACK\|<expected>` (gap — client backtracks), `CFG\|<json>`,
 `STAT\|<state>\|<n>\|<total>` (`LOADING`/`RUNNING`/`DONE` progress),
 `STAT\|ERROR\|mem` (OOM).
 
 `S|` binary chunks carry a sequence number; the device tracks
-`last_received_seq` and ACKs it so the client can resume/confirm. The
-initial-ACK-on-connect was removed intentionally (it caused duplicate chunks
-0→3) — do not re-add it.
+`last_received_seq` and ACKs it so the client can resume/confirm. No initial
+ACK is sent on connect — the client starts the upload from `BEGIN`'s
+`ACK|0`.
 
 The WS frame parser (`ws.py`) detects TCP FIN by returning an `EOF` sentinel
 that's distinct from `None` (idle timeout). The server loop `break`s on `EOF`
@@ -234,7 +245,7 @@ python3 tools/build_html.py
 JS concat order (in `tools/build_html.py`'s `JS_ORDER`):
 
 ```
-canvas.js → dither.js → raster.js → toolpath.js → stream.js → protocol.js
+canvas.js → dither.js → raster.js → toolpath.js → stream.js → protocol.js → calib.js
 ```
 
 `dither.js` loads before `raster.js` because `raster.js` calls the dithering
@@ -347,9 +358,9 @@ sampler with arc-length LUT — replaces the previous `DOMParser` +
 - WS frame reads return `EOF` on TCP FIN — distinct from `None` (idle). The
   server loop breaks on `EOF` and re-`accept()`s, fixing "device doesn't
   respond after closing the browser tab".
-- `send_ws_frame` validates its return value on the backpressure path; a dead
-  socket breaks the loop instead of stalling the stream.
+- `send_ws_frame` validates its return value on the send path; a dead socket
+  breaks the loop instead of stalling the stream.
 - Atomic `config.json` write (temp + rename) survives power loss without
   truncating user calibration.
-- The watchdog now only counts as "stuck" when no axis progress was made that
-  tick — a long jog (e.g. `G0 X5000`) no longer gets truncated mid-move.
+- The watchdog counts as "stuck" only when no axis progress was made that
+  tick — a long jog (e.g. `G0 X5000`) isn't truncated mid-move.

@@ -36,7 +36,7 @@
                     <strong style="color:#0f0;">HOW TO CALIBRATE:</strong><br>
                     1. Select Turret A or B in the Manual Console.<br>
                     2. Click anywhere on the grid below to jog the laser directly to that spot.<br>
-                    3. Click <strong>SET ZERO (0,0)</strong> when aligned.
+                    3. When aligned, press <strong>SET HOME</strong> in the Calibration Wizard panel.
                 </div>
             </div>
             <div id="textMode">
@@ -109,8 +109,6 @@
             </div>
 
             <div id="svgMode" style="display:none;">
-                <button onclick="debugStream()" style="margin-top:5px; background:#222;">🔍 Show First 20 Lines in
-                    Console</button>
                 <div class="slider-group">
                     <label>Sampling Density: <span id="svgDensityVal">2000</span></label>
                     <input type="range" id="svgDensity" min="200" max="5000" step="100" value="2000"
@@ -184,54 +182,43 @@
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 5px;">
                 <button onclick="sendFast('M3')">LASER ON</button>
                 <button onclick="sendFast('M5')">LASER OFF</button>
-                <button onclick="calibrateSetZero()" style="color:#0ff; border-color:#0ff;">SET ZERO</button>
+                <button onclick="goHome()" style="color:#0ff; border-color:#0ff;">GO HOME</button>
                 <button onclick="sendFast('UNLOCK')" style="color:#f00; border-color:#f00;">UNLOCK MOTOR</button>
             </div>
 
-            <h3 style="margin-top: 20px;">5. Directional Hardware Skew</h3>
-            <p style="font-size: 0.75em; color: #888; text-align: center; margin:0;">Value = "Drift steps per 100 units
-                of travel"</p>
-            <div class="calib-grid">
-                <div class="calib-box">
-                    <h4>TURRET A (TOP)</h4>
-                    <div class="calib-row"><span>UP (+Y) Shift X:</span> <input type="number" step="0.5" id="cfg_A_up"
-                            onchange="updateCfg('A','up',this.value)"></div>
-                    <div class="calib-row"><span>DN (-Y) Shift X:</span> <input type="number" step="0.5" id="cfg_A_down"
-                            onchange="updateCfg('A','down',this.value)"></div>
-                    <div class="calib-row"><span>RT (+X) Shift Y:</span> <input type="number" step="0.5"
-                            id="cfg_A_right" onchange="updateCfg('A','right',this.value)"></div>
-                    <div class="calib-row"><span>LF (-X) Shift Y:</span> <input type="number" step="0.5" id="cfg_A_left"
-                            onchange="updateCfg('A','left',this.value)"></div>
-                    <!-- NEW per-direction scale factors -->
-                    <div class="calib-row"><span>Scale X (+):</span> <input type="number" step="0.01"
-                            id="cfg_A_scale_x_pos" onchange="updateCfg('A','scale_x_pos',this.value)"></div>
-                    <div class="calib-row"><span>Scale X (-):</span> <input type="number" step="0.01"
-                            id="cfg_A_scale_x_neg" onchange="updateCfg('A','scale_x_neg',this.value)"></div>
-                    <div class="calib-row"><span>Scale Y (+):</span> <input type="number" step="0.01"
-                            id="cfg_A_scale_y_pos" onchange="updateCfg('A','scale_y_pos',this.value)"></div>
-                    <div class="calib-row"><span>Scale Y (-):</span> <input type="number" step="0.01"
-                            id="cfg_A_scale_y_neg" onchange="updateCfg('A','scale_y_neg',this.value)"></div>
+            <div id="calibWizardSection" style="display:none;">
+            <h3 style="margin-top: 20px;">5. Calibration Wizard</h3>
+            <div style="background:#111; border:1px solid #050; padding:10px; font-size:0.9em;">
+                <p style="color:#888; margin:0 0 8px 0;">
+                    1. <b>Active turret</b> = the "Manual Turret Target" dropdown below.
+                    Jog using <b>Live Calibrate</b> mode (grid) or the Manual Console.<br>
+                    2. Set target to <b>A</b>, jog until its beam hits the physical center, click <b>Set Home</b>.
+                    Repeat for <b>B</b> (jog B to the same center, <b>Set Home</b>).<br>
+                    3. For each corner: jog Turret A onto the dot, <b>Save A</b>; jog Turret B onto the
+                    <i>same</i> dot, <b>Save B</b>. Always approach from the same direction (backlash rule).<br>
+                    4. Press <b>Finish</b>, then <b>Run Cal Test</b> to verify both beams coincide everywhere.
+                </p>
+                <div style="display: flex; gap: 5px;">
+                    <button onclick="calibBegin()" style="flex: 1;">START RAW</button>
+                    <button onclick="calibHome()" style="flex: 1; color:#0ff; border-color:#0ff;">SET HOME</button>
+                    <button onclick="calibDone()" style="flex: 1;">FINISH</button>
                 </div>
-                <div class="calib-box">
-                    <h4>TURRET B (BOT)</h4>
-                    <div class="calib-row"><span>UP (+Y) Shift X:</span> <input type="number" step="0.5" id="cfg_B_up"
-                            onchange="updateCfg('B','up',this.value)"></div>
-                    <div class="calib-row"><span>DN (-Y) Shift X:</span> <input type="number" step="0.5" id="cfg_B_down"
-                            onchange="updateCfg('B','down',this.value)"></div>
-                    <div class="calib-row"><span>RT (+X) Shift Y:</span> <input type="number" step="0.5"
-                            id="cfg_B_right" onchange="updateCfg('B','right',this.value)"></div>
-                    <div class="calib-row"><span>LF (-X) Shift Y:</span> <input type="number" step="0.5" id="cfg_B_left"
-                            onchange="updateCfg('B','left',this.value)"></div>
-                    <!-- NEW per-direction scale factors -->
-                    <div class="calib-row"><span>Scale X (+):</span> <input type="number" step="0.01"
-                            id="cfg_B_scale_x_pos" onchange="updateCfg('B','scale_x_pos',this.value)"></div>
-                    <div class="calib-row"><span>Scale X (-):</span> <input type="number" step="0.01"
-                            id="cfg_B_scale_x_neg" onchange="updateCfg('B','scale_x_neg',this.value)"></div>
-                    <div class="calib-row"><span>Scale Y (+):</span> <input type="number" step="0.01"
-                            id="cfg_B_scale_y_pos" onchange="updateCfg('B','scale_y_pos',this.value)"></div>
-                    <div class="calib-row"><span>Scale Y (-):</span> <input type="number" step="0.01"
-                            id="cfg_B_scale_y_neg" onchange="updateCfg('B','scale_y_neg',this.value)"></div>
+                <table style="width:100%; margin-top:8px; border-collapse:collapse; font-size:0.85em;">
+                    <tr><th style="text-align:left;">Corner</th><th>Turret A</th><th>Turret B</th></tr>
+                    <tr><td>Top-Right</td><td><span id="calib_shown_A_tr">—</span></td><td><span id="calib_shown_B_tr">—</span></td>
+                        <td><button onclick="calibSave('tr','A')">Save A</button> <button onclick="calibSave('tr','B')">Save B</button></td></tr>
+                    <tr><td>Top-Left</td><td><span id="calib_shown_A_tl">—</span></td><td><span id="calib_shown_B_tl">—</span></td>
+                        <td><button onclick="calibSave('tl','A')">Save A</button> <button onclick="calibSave('tl','B')">Save B</button></td></tr>
+                    <tr><td>Bottom-Left</td><td><span id="calib_shown_A_bl">—</span></td><td><span id="calib_shown_B_bl">—</span></td>
+                        <td><button onclick="calibSave('bl','A')">Save A</button> <button onclick="calibSave('bl','B')">Save B</button></td></tr>
+                    <tr><td>Bottom-Right</td><td><span id="calib_shown_A_br">—</span></td><td><span id="calib_shown_B_br">—</span></td>
+                        <td><button onclick="calibSave('br','A')">Save A</button> <button onclick="calibSave('br','B')">Save B</button></td></tr>
+                </table>
+                <div style="display:flex; gap:5px; margin-top:8px;">
+                    <button onclick="calibTestJob()" style="flex:1; color:#0f0; border-color:#0f0;">RUN CAL TEST</button>
                 </div>
+                <p id="calibStatus" style="text-align:center; font-weight:bold; color:#0f0;">—</p>
+            </div>
             </div>
 
             <h3 style="margin-top: 20px;">6. LED Status</h3>

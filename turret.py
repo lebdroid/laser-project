@@ -1,6 +1,7 @@
 import machine
 
-import config_store
+import state
+import calib
 
 
 # 8-step half-stepping sequence for the stepper motors
@@ -35,47 +36,19 @@ class Turret:
         self.motors_released = True
         
         self.queue = []
-        # self.max_queue = 300
         self.stuck_counter = 0
         self.stuck_limit = 100000
         self._release_requested = False
         self.release_motors()
             
-    def set_target(self, target_x, target_y, laser_state):
-        cfg = config_store.SYS_CONFIG[self.cfg_key]
-        # Apply per-direction scale factors
-        if target_x >= 0:
-            scale_x = cfg.get("scale_x_pos", 1.0)
+    def set_target(self, target_x, target_y, laser_state, is_raw=False):
+        # is_raw=True only for the manual-jog path (calibration wizard)
+        # to bypass the map. Job/drawing moves always go through calib.map().
+        if is_raw:
+            self.tx = int(target_x)
+            self.ty = int(target_y)
         else:
-            scale_x = cfg.get("scale_x_neg", 1.0)
-        if target_y >= 0:
-            scale_y = cfg.get("scale_y_pos", 1.0)
-        else:
-            scale_y = cfg.get("scale_y_neg", 1.0)
-
-        scaled_x = target_x * scale_x
-        scaled_y = target_y * scale_y
-        
-        skew_up = cfg.get("up", 0.0) / 100.0
-        skew_down = cfg.get("down", 0.0) / 100.0
-        skew_right = cfg.get("right", 0.0) / 100.0
-        skew_left = cfg.get("left", 0.0) / 100.0
-        
-        rx = scaled_x
-        ry = scaled_y
-        
-        if scaled_y > 0:
-            rx += scaled_y * skew_up
-        elif scaled_y < 0:
-            rx += abs(scaled_y) * skew_down
-            
-        if scaled_x > 0:
-            ry += scaled_x * skew_right
-        elif scaled_x < 0:
-            ry += abs(scaled_x) * skew_left
-
-        self.tx = int(rx)
-        self.ty = int(ry)
+            self.tx, self.ty = calib.map(self.cfg_key, target_x, target_y)
         
         try:
             self.laser.value(laser_state)
@@ -118,16 +91,18 @@ class Turret:
         if not self.is_moving:
             self.stuck_counter = 0          # reset watchdog
             nxt = None
+            raw = False
             if next_move is not None:
                 nxt = next_move
             elif self.lock.acquire(False):
                 try:
                     if len(self.queue) > 0:
                         nxt = self.queue.pop(0)
+                        raw = state.RAW_JOG
                 finally:
                     self.lock.release()
             if nxt is not None:
-                self.set_target(nxt[0], nxt[1], nxt[2])
+                self.set_target(nxt[0], nxt[1], nxt[2], is_raw=raw)
             return
 
         self.stuck_counter += 1

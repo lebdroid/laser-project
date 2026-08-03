@@ -6,6 +6,7 @@ import state
 import config_store
 import job
 import led
+import calib
 
 
 class _EOF:
@@ -169,9 +170,7 @@ def send_ws_frame_raw(conn, header_bytes, payload):
         pass
 
 def handle_frame(frame, conn, turrets):
-    # Returns (waiting_for_data_or_None, should_break).
-    # waiting_for_data: None = no change, True/False = set it.
-    # should_break: True = break the WS loop (socket error).
+    # Returns True to break the WS loop (socket error), False otherwise.
 
     # Binary frames (opcode 0x2) carry S| chunk data in compact binary form.
     # Text frames (opcode 0x1) carry all control commands (BEGIN/GO/etc).
@@ -185,23 +184,43 @@ def handle_frame(frame, conn, turrets):
                 state.STEP_INTERVAL = v
         except:
             pass
-        return (None, False)
-
-    elif frame.startswith("CAL|"):
-        parts = frame.split('|')
-        if len(parts) == 4:
-            t_key, direction, val_str = parts[1], parts[2], parts[3]
-            try:
-                config_store.SYS_CONFIG[t_key][direction] = float(val_str)
-                config_store.save_config(config_store.SYS_CONFIG)
-                send_ws_frame(conn, f"CFG|{json.dumps(config_store.SYS_CONFIG)}")
-            except:
-                pass
-        return (None, False)
+        return False
 
     elif frame == "GET_CFG":
         send_ws_frame(conn, f"CFG|{json.dumps(config_store.SYS_CONFIG)}")
-        return (None, False)
+        return False
+
+    elif frame.startswith("SETCAL|"):
+        # SETCAL|<t>|<corner>  — read the turret's current stepper position
+        # (measured relative to Home, step 0) and persist it as that corner.
+        try:
+            parts = frame.split('|')
+            t_key = parts[1].strip().upper()
+            corner = parts[2].strip().lower()
+            if t_key in ("A", "B"):
+                cur = turrets[t_key]
+                # x/y are updated by the main thread only; single reads are
+                # atomic, no lock needed.
+                calib.set_corner(t_key, corner, cur.x, cur.y)
+                send_ws_frame(conn, f"CFG|{json.dumps(config_store.SYS_CONFIG)}")
+        except:
+            pass
+        return False
+
+    elif frame.startswith("SETCANVAS|"):
+        try:
+            parts = frame.split('|')
+            calib.set_canvas(int(parts[1]), int(parts[2]))
+        except:
+            pass
+        return False
+
+    elif frame.startswith("RAW|"):
+        try:
+            state.RAW_JOG = frame.split('|')[1].strip() in ("1", "on", "true")
+        except:
+            pass
+        return False
 
     elif frame.startswith("LED|"):
         # LED|<mode>|<brightness> where mode = auto/off/rainbow, brightness = 0-100
@@ -213,13 +232,13 @@ def handle_frame(frame, conn, turrets):
             led.set_brightness(brightness / 100.0)
         except:
             pass
-        return (None, False)
+        return False
 
     elif frame.startswith("BEGIN|"):
         try:
             total = int(frame.split('|')[1])
         except:
-            return (None, False)
+            return False
         print(f"[BEGIN] total={total}")
         if job.status()[0] == job.DONE:
             job.clear()
@@ -229,11 +248,11 @@ def handle_frame(frame, conn, turrets):
             led.set_state("loading")
             print(f"[BEGIN] OK, sending ACK|0")
             send_ws_frame(conn, "ACK|0")
-            return (None, False)
+            return False
         else:
             print(f"[BEGIN] FAILED (OOM?), sending STAT|ERROR|mem")
             send_ws_frame(conn, "STAT|ERROR|mem")
-            return (None, False)
+            return False
 
     elif frame == "GO":
         print(f"[GO] job state={job.status()[0]}")
@@ -241,13 +260,13 @@ def handle_frame(frame, conn, turrets):
         if ok:
             led.set_state("running")
         print(f"[GO] result={ok}, job state={job.status()[0]}")
-        return (None, False)
+        return False
 
     elif frame == "REPEAT":
         ok = job.repeat()
         if ok:
             led.set_state("running")
-        return (None, False)
+        return False
 
     elif frame.startswith("M|"):
         try:
@@ -285,50 +304,16 @@ def handle_frame(frame, conn, turrets):
                     t.lock.release()
                 elif "UNLOCK" in g:
                     job.clear()
-                    t.lock.acquire()
-                    t.is_moving = False
-                    t.queue = []
-                    t._release_requested = True
-                    t.lock.release()
-                    t.release_motors()
+                    for t in (turrets["A"], turrets["B"]):
+                        t.lock.acquire()
+                        t.is_moving = False
+                        t.queue = []
+                        t._release_requested = True
+                        t.lock.release()
+                        t.release_motors()
         except:
             pass
-        return (None, False)
-
-    elif frame.startswith("S|"):
-        # Job-loading path: if device is in LOADING or READY state, handle as
-        # job chunk with sequence checking + ACK/NACK. READY means the load
-        # already completed (all chunks received) — a duplicate chunk arriving
-        # after completion must still get an ACK so the client can move on to GO.
-        # Otherwise (IDLE/RUNNING/DONE) fall back to legacy direct-to-queue.
-        if job.status()[0] in (job.LOADING, job.READY):
-            return _handle_s_chunk(frame, conn)
-
-        # Legacy path: push directly to turret queues (no seq check).
-        lines = frame.split('\n')
-        parsed_a = []
-        parsed_b = []
-        local_seq = state.last_received_seq
-        for line in lines:
-            if not line.startswith("S|"):
-                continue
-            parts = line.split('|')
-            if len(parts) == 4:
-                local_seq = int(parts[1])
-                ax, ay, al = map(int, parts[2].split(','))
-                bx, by, bl = map(int, parts[3].split(','))
-                parsed_a.append((ax, ay, al))
-                parsed_b.append((bx, by, bl))
-        if parsed_a:
-            turrets["A"].lock.acquire()
-            turrets["A"].queue.extend(parsed_a)
-            turrets["A"].lock.release()
-        if parsed_b:
-            turrets["B"].lock.acquire()
-            turrets["B"].queue.extend(parsed_b)
-            turrets["B"].lock.release()
-        state.last_received_seq = local_seq
-        return (False, False)
+        return False
 
     elif frame == "CLEAR":
         job.clear()
@@ -346,87 +331,14 @@ def handle_frame(frame, conn, turrets):
         state.last_received_seq = -1
         turrets["A"].release_motors()
         turrets["B"].release_motors()
-        try:
-            send_ws_frame(conn, f"ACK|{state.last_received_seq}")
-            return (True, False)
-        except:
-            return (None, True)
+        send_ws_frame(conn, f"ACK|{state.last_received_seq}")
+        return False
 
-    return (None, False)
-
-
-def _handle_s_chunk(frame, conn):
-    # Parse a chunk of S|i|ax,ay,al|bx,by,bl lines (newline-joined in one WS
-    # frame). The first line's seq must equal last_received_seq + 1 (next
-    # expected). On match: store all, advance, ACK|<new_expected>. On duplicate:
-    # re-ACK current expected (dedup, don't store). On gap: NACK|<expected>.
-    try:
-        lines = frame.split('\n')
-        parsed = []
-        first_seq = None
-        for line in lines:
-            if not line.startswith("S|"):
-                continue
-            parts = line.split('|')
-            if len(parts) == 4:
-                seq = int(parts[1])
-                if first_seq is None:
-                    first_seq = seq
-                try:
-                    ax, ay, al = map(int, parts[2].split(','))
-                    bx, by, bl = map(int, parts[3].split(','))
-                except ValueError:
-                    print(f"[S_CHUNK] PARSE FAIL line: {line}")
-                    raise
-                parsed.append((seq, ax, ay, al, bx, by, bl))
-    except Exception as e:
-        print(f"[S_CHUNK] parse error: {e}")
-        return (None, False)
-
-    if not parsed:
-        print("[S_CHUNK] no parsed lines")
-        return (None, False)
-
-    expected = state.last_received_seq + 1
-    print(f"[S_CHUNK] first_seq={first_seq} expected={expected} lines={len(parsed)} job={job.status()[0]}")
-    
-    if first_seq == expected:
-        for seq, ax, ay, al, bx, by, bl in parsed:
-            ok = job.store(seq, ax, ay, al, bx, by, bl)
-            if not ok:
-                print(f"[S_CHUNK] store FAILED at seq={seq}")
-        last_seq = parsed[-1][0]
-        job.advance_loaded(len(parsed))
-        state.last_received_seq = last_seq
-        ack = f"ACK|{state.last_received_seq + 1}"
-        print(f"[S_CHUNK] sending {ack}, job={job.status()[0]}")
-        for attempt in range(5):
-            if send_ws_frame(conn, ack):
-                print(f"[S_CHUNK] ACK sent OK (attempt {attempt+1})")
-                break
-            print(f"[S_CHUNK] ACK send failed (attempt {attempt+1})")
-            time.sleep_ms(10)
-        return (None, False)
-    elif first_seq <= state.last_received_seq:
-        ack = f"ACK|{expected}"
-        print(f"[S_CHUNK] duplicate, sending {ack}")
-        for attempt in range(5):
-            if send_ws_frame(conn, ack):
-                break
-            time.sleep_ms(10)
-        return (None, False)
-    else:
-        nack = f"NACK|{expected}"
-        print(f"[S_CHUNK] gap, sending {nack}")
-        for attempt in range(5):
-            if send_ws_frame(conn, nack):
-                break
-            time.sleep_ms(10)
-        return (None, False)
+    return False
 
 
 def _handle_binary_chunk(frame, conn):
-    # Binary S| chunk format (hard cutover from text S| frames):
+    # Binary S| chunk format:
     #   byte 0:       version = 0x01
     #   uint32 LE:    starting seq (bytes 1-4)
     #   uint16 LE:    move count N (bytes 5-6)
@@ -437,24 +349,24 @@ def _handle_binary_chunk(frame, conn):
     #     int16 LE:   by
     #     byte:       bit 0 = laser A, bit 1 = laser B
     #
-    # Only valid in LOADING/READY state (same as text S| chunks).
-    # On seq match: store all, advance, ACK|<next>. On duplicate: re-ACK.
-    # On gap: NACK|<expected>. ACKs/NACKs are still text frames.
+    # Only valid in LOADING/READY state. On seq match: store all, advance,
+    # ACK|<next>. On duplicate: re-ACK. On gap: NACK|<expected>. ACKs/NACKs
+    # are text frames.
     if job.status()[0] not in (job.LOADING, job.READY):
-        return (False, False)
+        return False
 
     if len(frame) < 7:
-        return (None, False)
+        return False
 
     try:
         version = frame[0]
         if version != 0x01:
             print(f"[BCHUNK] bad version {version}")
-            return (None, False)
+            return False
         start_seq = struct.unpack("<I", frame[1:5])[0]
         count = struct.unpack("<H", frame[5:7])[0]
     except:
-        return (None, False)
+        return False
 
     expected = state.last_received_seq + 1
 
@@ -481,7 +393,7 @@ def _handle_binary_chunk(frame, conn):
             if send_ws_frame(conn, ack):
                 break
             time.sleep_ms(10)
-        return (None, False)
+        return False
 
     elif start_seq <= state.last_received_seq:
         # Duplicate chunk — re-ACK expected
@@ -490,7 +402,7 @@ def _handle_binary_chunk(frame, conn):
             if send_ws_frame(conn, ack):
                 break
             time.sleep_ms(10)
-        return (None, False)
+        return False
 
     else:
         # Gap — NACK with expected seq
@@ -499,4 +411,4 @@ def _handle_binary_chunk(frame, conn):
             if send_ws_frame(conn, nack):
                 break
             time.sleep_ms(10)
-        return (None, False)
+        return False

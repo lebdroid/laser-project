@@ -125,7 +125,7 @@
 
             jobStream = buildDualStream(coordsA, coordsB);
             drawVectorPreview(originalCoords);
-            document.getElementById('statusMsg').innerText = `Toolpath ready (${jobStream.length} lines).`;
+            setStatus(`Toolpath ready (${jobStream.length} lines).`);
         }
 
         // ===== Multi-worker SVG parser =====
@@ -246,8 +246,7 @@
                 const pathData = extractPathsWithTransforms(svgText);
                 if (pathData.length === 0) return alert("No <path> data found in SVG.");
 
-                document.getElementById('statusMsg').innerText = "Parsing SVG\u2026";
-                document.getElementById('statusMsg').style.color = "#ff0";
+                setStatus("Parsing SVG\u2026");
 
                 const pool = getWorkerPool();
                 const workerCount = Math.min(pool.length, pathData.length);
@@ -273,8 +272,7 @@
                         if (ev.data.error) {
                             hasError = true;
                             alert("SVG parse error: " + ev.data.error);
-                            document.getElementById('statusMsg').innerText = "SVG parse failed.";
-                            document.getElementById('statusMsg').style.color = "red";
+                            setStatus("SVG parse failed.", "red");
                             return;
                         }
                         // Worker always returns groups.length === paths.length (Bug 4
@@ -285,7 +283,7 @@
                         }
                         completed++;
                         let pct = Math.round((completed / workerCount) * 100);
-                        document.getElementById('statusMsg').innerText = `Parsing SVG\u2026 ${pct}%`;
+                        setStatus(`Parsing SVG\u2026 ${pct}%`);
                         if (completed === workerCount) finishParse();
                     };
                     worker.postMessage({ paths: chunks[wi], density: density });
@@ -304,8 +302,7 @@
                         }
                     }
                     if (subpaths.length === 0) {
-                        document.getElementById('statusMsg').innerText = "No path data found.";
-                        document.getElementById('statusMsg').style.color = "red";
+                        setStatus("No path data found.", "red");
                         return;
                     }
 
@@ -351,7 +348,7 @@
                     }
 
                     if (coordsA.length === 0) {
-                        document.getElementById('statusMsg').innerText = "No coords after processing.";
+                        setStatus("No coords after processing.", "red");
                         return;
                     }
 
@@ -371,8 +368,7 @@
                     jobStream.push(`S|${N+2}|0,0,0|0,0,0`);
 
                     drawVectorPreview(coordsA);
-                    document.getElementById('statusMsg').innerText = `SVG ready (${jobStream.length} lines).`;
-                    document.getElementById('statusMsg').style.color = "#0f0";
+                    setStatus(`SVG ready (${jobStream.length} lines).`);
                 }
             };
             reader.readAsText(fileInput.files[0]);

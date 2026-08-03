@@ -21,25 +21,30 @@
         }
 
         document.getElementById('canvasWidthInput').addEventListener('input', (e) => {
+            loadedJobActive = false;
             document.getElementById('canvasWidthVal').innerText = e.target.value;
             CANVAS_W = parseInt(e.target.value);
             OFFSET_X = Math.floor(CANVAS_W / 2);
             resizeCanvases();
             resetPosition();
+            if (typeof sendCanvasSize === 'function') sendCanvasSize();
         });
 
         document.getElementById('canvasHeightInput').addEventListener('input', (e) => {
+            loadedJobActive = false;
             document.getElementById('canvasHeightVal').innerText = e.target.value;
             CANVAS_H = parseInt(e.target.value);
             OFFSET_Y = Math.floor(CANVAS_H / 2);
             resizeCanvases();
             resetPosition();
+            if (typeof sendCanvasSize === 'function') sendCanvasSize();
         });
 
         const triggers = ['textInput', 'fontSize', 'thresholdT', 'invertOutputT', 'zoom', 'thresholdI', 'invertOutputI', 'ditherMode'];
         triggers.forEach(id => {
             const el = document.getElementById(id);
             if (el) el.addEventListener('input', (e) => {
+                loadedJobActive = false;
                 if (document.getElementById(id.replace('T', '').replace('I', '') + 'Val')) {
                     document.getElementById(id.replace('T', '').replace('I', '') + 'Val').innerText = e.target.value;
                 }
@@ -64,6 +69,7 @@
         });
 
         document.getElementById('imageLoader').addEventListener('change', function (e) {
+            loadedJobActive = false;
             const r = new FileReader();
             r.onload = function (event) {
                 const img = new Image();
@@ -74,11 +80,14 @@
         });
 
         function toggleInputMode() {
+            loadedJobActive = false;
             currentMode = document.getElementById('inputType').value;
             document.getElementById('textMode').style.display = currentMode === 'text' ? 'block' : 'none';
             document.getElementById('imageMode').style.display = currentMode === 'image' ? 'block' : 'none';
             document.getElementById('drawMode').style.display = currentMode === 'draw' ? 'block' : 'none';
             document.getElementById('calibrateMode').style.display = currentMode === 'calibrate' ? 'block' : 'none';
+            const cws = document.getElementById('calibWizardSection');
+            if (cws) cws.style.display = currentMode === 'calibrate' ? 'block' : 'none';
             document.getElementById('generativeMode').style.display = currentMode === 'generative' ? 'block' : 'none';
             document.getElementById('svgMode').style.display = currentMode === 'svg' ? 'block' : 'none';
 
@@ -96,13 +105,6 @@
             else resetPosition();
         }
 
-        function debugStream() {
-            if (!jobStream || jobStream.length === 0) return alert("No job stream. Parse an SVG first.");
-            console.clear();
-            for (let i = 0; i < Math.min(20, jobStream.length); i++) {
-                console.log(jobStream[i]);
-            }
-        }
         function resetPosition() { contentOffsetX = 0; contentOffsetY = 0; processSource(); }
 
         function drawVectorPreview(coordArray) {
@@ -217,7 +219,7 @@
         }
 
         function sendJogFromCrosshair() { sendFast(`G0 X${calX - OFFSET_X} Y${OFFSET_Y - calY}`); }
-        function calibrateSetZero() { sendFast('HOME'); calX = OFFSET_X; calY = OFFSET_Y; if (currentMode === 'calibrate') { drawCalibrationCrosshair(calX, calY); sendJogFromCrosshair(); } }
+        function goHome() { sendFast('G0 X0 Y0'); calX = OFFSET_X; calY = OFFSET_Y; if (currentMode === 'calibrate') { drawCalibrationCrosshair(calX, calY); } }
 
         function executeDraw(e) {
             const rect = previewCanvas.getBoundingClientRect();
@@ -238,10 +240,11 @@
         }
 
         function clearGrid() {
+            loadedJobActive = false;
             previewCtx.fillStyle = "#000"; previewCtx.fillRect(0, 0, CANVAS_W, CANVAS_H);
             drawHistory = [];
             jobStream = [];
             document.getElementById('gcodeOutput').value = "";
             const el = document.getElementById('statusMsg');
-            if (el) { el.innerText = "Canvas cleared."; el.style.color = "#aaa"; }
+            if (el) { el.innerText = "Canvas cleared."; el.style.color = "#0f0"; }
         }

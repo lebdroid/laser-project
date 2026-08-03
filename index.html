@@ -236,7 +236,7 @@
                     <strong style="color:#0f0;">HOW TO CALIBRATE:</strong><br>
                     1. Select Turret A or B in the Manual Console.<br>
                     2. Click anywhere on the grid below to jog the laser directly to that spot.<br>
-                    3. Click <strong>SET ZERO (0,0)</strong> when aligned.
+                    3. When aligned, press <strong>SET HOME</strong> in the Calibration Wizard panel.
                 </div>
             </div>
             <div id="textMode">
@@ -309,8 +309,6 @@
             </div>
 
             <div id="svgMode" style="display:none;">
-                <button onclick="debugStream()" style="margin-top:5px; background:#222;">🔍 Show First 20 Lines in
-                    Console</button>
                 <div class="slider-group">
                     <label>Sampling Density: <span id="svgDensityVal">2000</span></label>
                     <input type="range" id="svgDensity" min="200" max="5000" step="100" value="2000"
@@ -384,54 +382,43 @@
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 5px;">
                 <button onclick="sendFast('M3')">LASER ON</button>
                 <button onclick="sendFast('M5')">LASER OFF</button>
-                <button onclick="calibrateSetZero()" style="color:#0ff; border-color:#0ff;">SET ZERO</button>
+                <button onclick="goHome()" style="color:#0ff; border-color:#0ff;">GO HOME</button>
                 <button onclick="sendFast('UNLOCK')" style="color:#f00; border-color:#f00;">UNLOCK MOTOR</button>
             </div>
 
-            <h3 style="margin-top: 20px;">5. Directional Hardware Skew</h3>
-            <p style="font-size: 0.75em; color: #888; text-align: center; margin:0;">Value = "Drift steps per 100 units
-                of travel"</p>
-            <div class="calib-grid">
-                <div class="calib-box">
-                    <h4>TURRET A (TOP)</h4>
-                    <div class="calib-row"><span>UP (+Y) Shift X:</span> <input type="number" step="0.5" id="cfg_A_up"
-                            onchange="updateCfg('A','up',this.value)"></div>
-                    <div class="calib-row"><span>DN (-Y) Shift X:</span> <input type="number" step="0.5" id="cfg_A_down"
-                            onchange="updateCfg('A','down',this.value)"></div>
-                    <div class="calib-row"><span>RT (+X) Shift Y:</span> <input type="number" step="0.5"
-                            id="cfg_A_right" onchange="updateCfg('A','right',this.value)"></div>
-                    <div class="calib-row"><span>LF (-X) Shift Y:</span> <input type="number" step="0.5" id="cfg_A_left"
-                            onchange="updateCfg('A','left',this.value)"></div>
-                    <!-- NEW per-direction scale factors -->
-                    <div class="calib-row"><span>Scale X (+):</span> <input type="number" step="0.01"
-                            id="cfg_A_scale_x_pos" onchange="updateCfg('A','scale_x_pos',this.value)"></div>
-                    <div class="calib-row"><span>Scale X (-):</span> <input type="number" step="0.01"
-                            id="cfg_A_scale_x_neg" onchange="updateCfg('A','scale_x_neg',this.value)"></div>
-                    <div class="calib-row"><span>Scale Y (+):</span> <input type="number" step="0.01"
-                            id="cfg_A_scale_y_pos" onchange="updateCfg('A','scale_y_pos',this.value)"></div>
-                    <div class="calib-row"><span>Scale Y (-):</span> <input type="number" step="0.01"
-                            id="cfg_A_scale_y_neg" onchange="updateCfg('A','scale_y_neg',this.value)"></div>
+            <div id="calibWizardSection" style="display:none;">
+            <h3 style="margin-top: 20px;">5. Calibration Wizard</h3>
+            <div style="background:#111; border:1px solid #050; padding:10px; font-size:0.9em;">
+                <p style="color:#888; margin:0 0 8px 0;">
+                    1. <b>Active turret</b> = the "Manual Turret Target" dropdown below.
+                    Jog using <b>Live Calibrate</b> mode (grid) or the Manual Console.<br>
+                    2. Set target to <b>A</b>, jog until its beam hits the physical center, click <b>Set Home</b>.
+                    Repeat for <b>B</b> (jog B to the same center, <b>Set Home</b>).<br>
+                    3. For each corner: jog Turret A onto the dot, <b>Save A</b>; jog Turret B onto the
+                    <i>same</i> dot, <b>Save B</b>. Always approach from the same direction (backlash rule).<br>
+                    4. Press <b>Finish</b>, then <b>Run Cal Test</b> to verify both beams coincide everywhere.
+                </p>
+                <div style="display: flex; gap: 5px;">
+                    <button onclick="calibBegin()" style="flex: 1;">START RAW</button>
+                    <button onclick="calibHome()" style="flex: 1; color:#0ff; border-color:#0ff;">SET HOME</button>
+                    <button onclick="calibDone()" style="flex: 1;">FINISH</button>
                 </div>
-                <div class="calib-box">
-                    <h4>TURRET B (BOT)</h4>
-                    <div class="calib-row"><span>UP (+Y) Shift X:</span> <input type="number" step="0.5" id="cfg_B_up"
-                            onchange="updateCfg('B','up',this.value)"></div>
-                    <div class="calib-row"><span>DN (-Y) Shift X:</span> <input type="number" step="0.5" id="cfg_B_down"
-                            onchange="updateCfg('B','down',this.value)"></div>
-                    <div class="calib-row"><span>RT (+X) Shift Y:</span> <input type="number" step="0.5"
-                            id="cfg_B_right" onchange="updateCfg('B','right',this.value)"></div>
-                    <div class="calib-row"><span>LF (-X) Shift Y:</span> <input type="number" step="0.5" id="cfg_B_left"
-                            onchange="updateCfg('B','left',this.value)"></div>
-                    <!-- NEW per-direction scale factors -->
-                    <div class="calib-row"><span>Scale X (+):</span> <input type="number" step="0.01"
-                            id="cfg_B_scale_x_pos" onchange="updateCfg('B','scale_x_pos',this.value)"></div>
-                    <div class="calib-row"><span>Scale X (-):</span> <input type="number" step="0.01"
-                            id="cfg_B_scale_x_neg" onchange="updateCfg('B','scale_x_neg',this.value)"></div>
-                    <div class="calib-row"><span>Scale Y (+):</span> <input type="number" step="0.01"
-                            id="cfg_B_scale_y_pos" onchange="updateCfg('B','scale_y_pos',this.value)"></div>
-                    <div class="calib-row"><span>Scale Y (-):</span> <input type="number" step="0.01"
-                            id="cfg_B_scale_y_neg" onchange="updateCfg('B','scale_y_neg',this.value)"></div>
+                <table style="width:100%; margin-top:8px; border-collapse:collapse; font-size:0.85em;">
+                    <tr><th style="text-align:left;">Corner</th><th>Turret A</th><th>Turret B</th></tr>
+                    <tr><td>Top-Right</td><td><span id="calib_shown_A_tr">—</span></td><td><span id="calib_shown_B_tr">—</span></td>
+                        <td><button onclick="calibSave('tr','A')">Save A</button> <button onclick="calibSave('tr','B')">Save B</button></td></tr>
+                    <tr><td>Top-Left</td><td><span id="calib_shown_A_tl">—</span></td><td><span id="calib_shown_B_tl">—</span></td>
+                        <td><button onclick="calibSave('tl','A')">Save A</button> <button onclick="calibSave('tl','B')">Save B</button></td></tr>
+                    <tr><td>Bottom-Left</td><td><span id="calib_shown_A_bl">—</span></td><td><span id="calib_shown_B_bl">—</span></td>
+                        <td><button onclick="calibSave('bl','A')">Save A</button> <button onclick="calibSave('bl','B')">Save B</button></td></tr>
+                    <tr><td>Bottom-Right</td><td><span id="calib_shown_A_br">—</span></td><td><span id="calib_shown_B_br">—</span></td>
+                        <td><button onclick="calibSave('br','A')">Save A</button> <button onclick="calibSave('br','B')">Save B</button></td></tr>
+                </table>
+                <div style="display:flex; gap:5px; margin-top:8px;">
+                    <button onclick="calibTestJob()" style="flex:1; color:#0f0; border-color:#0f0;">RUN CAL TEST</button>
                 </div>
+                <p id="calibStatus" style="text-align:center; font-weight:bold; color:#0f0;">—</p>
+            </div>
             </div>
 
             <h3 style="margin-top: 20px;">6. LED Status</h3>
@@ -885,25 +872,30 @@ function arcToCubic(x1,y1,x2,y2,rx,ry,phi,largeArc,sweep) {
         }
 
         document.getElementById('canvasWidthInput').addEventListener('input', (e) => {
+            loadedJobActive = false;
             document.getElementById('canvasWidthVal').innerText = e.target.value;
             CANVAS_W = parseInt(e.target.value);
             OFFSET_X = Math.floor(CANVAS_W / 2);
             resizeCanvases();
             resetPosition();
+            if (typeof sendCanvasSize === 'function') sendCanvasSize();
         });
 
         document.getElementById('canvasHeightInput').addEventListener('input', (e) => {
+            loadedJobActive = false;
             document.getElementById('canvasHeightVal').innerText = e.target.value;
             CANVAS_H = parseInt(e.target.value);
             OFFSET_Y = Math.floor(CANVAS_H / 2);
             resizeCanvases();
             resetPosition();
+            if (typeof sendCanvasSize === 'function') sendCanvasSize();
         });
 
         const triggers = ['textInput', 'fontSize', 'thresholdT', 'invertOutputT', 'zoom', 'thresholdI', 'invertOutputI', 'ditherMode'];
         triggers.forEach(id => {
             const el = document.getElementById(id);
             if (el) el.addEventListener('input', (e) => {
+                loadedJobActive = false;
                 if (document.getElementById(id.replace('T', '').replace('I', '') + 'Val')) {
                     document.getElementById(id.replace('T', '').replace('I', '') + 'Val').innerText = e.target.value;
                 }
@@ -928,6 +920,7 @@ function arcToCubic(x1,y1,x2,y2,rx,ry,phi,largeArc,sweep) {
         });
 
         document.getElementById('imageLoader').addEventListener('change', function (e) {
+            loadedJobActive = false;
             const r = new FileReader();
             r.onload = function (event) {
                 const img = new Image();
@@ -938,11 +931,14 @@ function arcToCubic(x1,y1,x2,y2,rx,ry,phi,largeArc,sweep) {
         });
 
         function toggleInputMode() {
+            loadedJobActive = false;
             currentMode = document.getElementById('inputType').value;
             document.getElementById('textMode').style.display = currentMode === 'text' ? 'block' : 'none';
             document.getElementById('imageMode').style.display = currentMode === 'image' ? 'block' : 'none';
             document.getElementById('drawMode').style.display = currentMode === 'draw' ? 'block' : 'none';
             document.getElementById('calibrateMode').style.display = currentMode === 'calibrate' ? 'block' : 'none';
+            const cws = document.getElementById('calibWizardSection');
+            if (cws) cws.style.display = currentMode === 'calibrate' ? 'block' : 'none';
             document.getElementById('generativeMode').style.display = currentMode === 'generative' ? 'block' : 'none';
             document.getElementById('svgMode').style.display = currentMode === 'svg' ? 'block' : 'none';
 
@@ -960,13 +956,6 @@ function arcToCubic(x1,y1,x2,y2,rx,ry,phi,largeArc,sweep) {
             else resetPosition();
         }
 
-        function debugStream() {
-            if (!jobStream || jobStream.length === 0) return alert("No job stream. Parse an SVG first.");
-            console.clear();
-            for (let i = 0; i < Math.min(20, jobStream.length); i++) {
-                console.log(jobStream[i]);
-            }
-        }
         function resetPosition() { contentOffsetX = 0; contentOffsetY = 0; processSource(); }
 
         function drawVectorPreview(coordArray) {
@@ -1081,7 +1070,7 @@ function arcToCubic(x1,y1,x2,y2,rx,ry,phi,largeArc,sweep) {
         }
 
         function sendJogFromCrosshair() { sendFast(`G0 X${calX - OFFSET_X} Y${OFFSET_Y - calY}`); }
-        function calibrateSetZero() { sendFast('HOME'); calX = OFFSET_X; calY = OFFSET_Y; if (currentMode === 'calibrate') { drawCalibrationCrosshair(calX, calY); sendJogFromCrosshair(); } }
+        function goHome() { sendFast('G0 X0 Y0'); calX = OFFSET_X; calY = OFFSET_Y; if (currentMode === 'calibrate') { drawCalibrationCrosshair(calX, calY); } }
 
         function executeDraw(e) {
             const rect = previewCanvas.getBoundingClientRect();
@@ -1102,12 +1091,13 @@ function arcToCubic(x1,y1,x2,y2,rx,ry,phi,largeArc,sweep) {
         }
 
         function clearGrid() {
+            loadedJobActive = false;
             previewCtx.fillStyle = "#000"; previewCtx.fillRect(0, 0, CANVAS_W, CANVAS_H);
             drawHistory = [];
             jobStream = [];
             document.getElementById('gcodeOutput').value = "";
             const el = document.getElementById('statusMsg');
-            if (el) { el.innerText = "Canvas cleared."; el.style.color = "#aaa"; }
+            if (el) { el.innerText = "Canvas cleared."; el.style.color = "#0f0"; }
         }
 
 // Image dithering for the laser turret rig. The laser diode is binary (no PWM),
@@ -1540,7 +1530,7 @@ function processSource() {
 
             jobStream = buildDualStream(coordsA, coordsB);
             drawVectorPreview(originalCoords);
-            document.getElementById('statusMsg').innerText = `Toolpath ready (${jobStream.length} lines).`;
+            setStatus(`Toolpath ready (${jobStream.length} lines).`);
         }
 
         // ===== Multi-worker SVG parser =====
@@ -1661,8 +1651,7 @@ function processSource() {
                 const pathData = extractPathsWithTransforms(svgText);
                 if (pathData.length === 0) return alert("No <path> data found in SVG.");
 
-                document.getElementById('statusMsg').innerText = "Parsing SVG\u2026";
-                document.getElementById('statusMsg').style.color = "#ff0";
+                setStatus("Parsing SVG\u2026");
 
                 const pool = getWorkerPool();
                 const workerCount = Math.min(pool.length, pathData.length);
@@ -1688,8 +1677,7 @@ function processSource() {
                         if (ev.data.error) {
                             hasError = true;
                             alert("SVG parse error: " + ev.data.error);
-                            document.getElementById('statusMsg').innerText = "SVG parse failed.";
-                            document.getElementById('statusMsg').style.color = "red";
+                            setStatus("SVG parse failed.", "red");
                             return;
                         }
                         // Worker always returns groups.length === paths.length (Bug 4
@@ -1700,7 +1688,7 @@ function processSource() {
                         }
                         completed++;
                         let pct = Math.round((completed / workerCount) * 100);
-                        document.getElementById('statusMsg').innerText = `Parsing SVG\u2026 ${pct}%`;
+                        setStatus(`Parsing SVG\u2026 ${pct}%`);
                         if (completed === workerCount) finishParse();
                     };
                     worker.postMessage({ paths: chunks[wi], density: density });
@@ -1719,8 +1707,7 @@ function processSource() {
                         }
                     }
                     if (subpaths.length === 0) {
-                        document.getElementById('statusMsg').innerText = "No path data found.";
-                        document.getElementById('statusMsg').style.color = "red";
+                        setStatus("No path data found.", "red");
                         return;
                     }
 
@@ -1766,7 +1753,7 @@ function processSource() {
                     }
 
                     if (coordsA.length === 0) {
-                        document.getElementById('statusMsg').innerText = "No coords after processing.";
+                        setStatus("No coords after processing.", "red");
                         return;
                     }
 
@@ -1786,8 +1773,7 @@ function processSource() {
                     jobStream.push(`S|${N+2}|0,0,0|0,0,0`);
 
                     drawVectorPreview(coordsA);
-                    document.getElementById('statusMsg').innerText = `SVG ready (${jobStream.length} lines).`;
-                    document.getElementById('statusMsg').style.color = "#0f0";
+                    setStatus(`SVG ready (${jobStream.length} lines).`);
                 }
             };
             reader.readAsText(fileInput.files[0]);
@@ -1797,6 +1783,7 @@ function processSource() {
         const ACK_TIMEOUT_MS = 2000;
         let ackTimer = null;
         let lastChunkSent = null;  // the ArrayBuffer sent, for retry
+        let loadedJobActive = false;  // true only while a .laserjob file is the current source
 
         function clearAckTimer() {
             if (ackTimer) { clearTimeout(ackTimer); ackTimer = null; }
@@ -1815,7 +1802,7 @@ function processSource() {
                     ws.send("GO");
                     uploadPhase = 'drawing';
                     document.getElementById('btnSend').innerText = "DRAWING...";
-                    document.getElementById('statusMsg').innerText = "Drawing… 0%";
+                    setStatus("Drawing… 0%");
                     // Safety net: if GO was ignored (device not READY), retry
                     // once more after a short delay.
                     setTimeout(() => {
@@ -1845,7 +1832,7 @@ function processSource() {
             uploadPhase = 'uploading';
             document.getElementById('btnRepeat').style.display = 'none';
             document.getElementById('btnSend').innerText = "UPLOADING...";
-            document.getElementById('statusMsg').innerText = `Uploading… 0% (0/${uploadTotal})`;
+            setStatus(`Uploading… 0% (0/${uploadTotal})`);
             ws.send("CLEAR");
             ws.send(`BEGIN|${uploadTotal}`);
             // Device replies ACK|0 -> protocol.js sends first chunk from seq 0.
@@ -1853,7 +1840,7 @@ function processSource() {
             startAckTimer();
         }
 
-        function convertFreehandToTextStream() {
+        function streamFreehandDrawing() {
             if (drawHistory.length === 0) return alert("Nothing drawn yet!");
 
             let originalCoords = drawHistory.map(cmd => {
@@ -1869,8 +1856,7 @@ function processSource() {
 
             let coordsA = [...originalCoords];
 
-            // FIX APPLIED: Look back one point so Turret B doesn't drag laser lines while reversing
-            // let coordsB = [...originalCoords].reverse();
+            // Turret B retraces the same path so both lasers stay superimposed.
             let coordsB = [...originalCoords]
 
             jobStream = buildDualStream(coordsA, coordsB);
@@ -1883,7 +1869,7 @@ function processSource() {
             // ---- FREE DRAW ----
             if (currentMode === 'draw') {
                 if (drawHistory.length === 0) return alert("Nothing drawn yet!");
-                convertFreehandToTextStream();   // This already sets jobStream + starts upload
+                streamFreehandDrawing();   // This already sets jobStream + starts upload
                 return;
             }
 
@@ -1895,11 +1881,10 @@ function processSource() {
             }
 
             // ---- TEXT / IMAGE (raster) ----
-            // If jobStream is already populated (e.g. from a loaded .laserjob
-            // file), use it directly instead of rebuilding from the current
-            // input. This prevents a loaded job from being overwritten by the
-            // default text/image rasterizer.
-            if (jobStream && jobStream.length > 0) {
+            // Only a genuinely loaded .laserjob file re-uses the existing
+            // jobStream. Anything else (stale cal-test, SVG/generative, a
+            // rebuilt raster) must be regenerated from the current input.
+            if (loadedJobActive && jobStream && jobStream.length > 0) {
                 startUpload();
                 return;
             }
@@ -1970,17 +1955,18 @@ function processSource() {
                 lastChunkSent = buf;
                 ws.send(buf);
                 let pct = Math.round((streamIndex / uploadTotal) * 100);
-                document.getElementById('statusMsg').innerText = `Uploading… ${pct}% (${streamIndex}/${uploadTotal})`;
+                setStatus(`Uploading… ${pct}% (${streamIndex}/${uploadTotal})`);
                 startAckTimer();
             }
         }
 
         function stopStream() {
             isStreaming = false; jobStream = [];
+            loadedJobActive = false;
             uploadPhase = null; uploadTotal = 0;
             if (ws && ws.readyState === WebSocket.OPEN) ws.send("CLEAR");
             document.getElementById('btnSend').innerText = "STREAM JOB";
-            document.getElementById('statusMsg').innerText = "STOPPED.";
+            setStatus("STOPPED.");
             document.getElementById('btnRepeat').style.display = 'none';
         }
 
@@ -2060,7 +2046,7 @@ function processSource() {
             document.body.appendChild(a);
             a.click();
             setTimeout(() => document.body.removeChild(a), 100);
-            document.getElementById('statusMsg').innerText = `Saved ${jobStream.length} moves`;
+            setStatus(`Saved ${jobStream.length} moves`);
         }
 
         function loadJob(file) {
@@ -2071,6 +2057,7 @@ function processSource() {
                     const payload = JSON.parse(e.target.result);
                     if (!payload.jobStream || !Array.isArray(payload.jobStream)) throw new Error('Invalid format');
                     jobStream = payload.jobStream;
+                    loadedJobActive = true;
                     if (payload.canvasW && payload.canvasH) {
                         const wIn = document.getElementById('canvasWidthInput');
                         const hIn = document.getElementById('canvasHeightInput');
@@ -2090,8 +2077,7 @@ function processSource() {
                         if (iEl) iEl.checked = payload.invert;
                     }
                     previewLoadedJob();
-                    document.getElementById('statusMsg').innerText = `Loaded ${jobStream.length} moves — press STREAM JOB`;
-                    document.getElementById('statusMsg').style.color = "#0f0";
+                    setStatus(`Loaded ${jobStream.length} moves — press STREAM JOB`);
                 } catch (err) {
                     alert('Failed to load job: ' + err.message);
                 }
@@ -2122,16 +2108,25 @@ function processSource() {
         let ws, jobStream = [], streamIndex = 0, isStreaming = false;
         let uploadTotal = 0, uploadPhase = null;  // null | 'uploading' | 'drawing'
 
+        function setStatus(msg, color) {
+            const el = document.getElementById('statusMsg');
+            if (!el) return;
+            el.innerText = msg;
+            el.style.color = color || '#0f0';
+        }
+
         function connectWS() {
             ws = new WebSocket(`ws://${window.location.host}`);
             ws.onopen = () => {
                 ws.binaryType = "arraybuffer";
-                document.getElementById('statusMsg').innerText = "WS Connected. Ready.";
-                document.getElementById('statusMsg').style.color = "#0f0";
+                setStatus("WS Connected. Ready.");
                 // Request current config from ESP32 memory to populate UI
                 ws.send("GET_CFG");
                 // Resend LED settings so the device matches the UI after reconnect
                 sendLedSettings();
+                // Sync current canvas half-extents so the calibration map
+                // normalizes against the size the UI is actually using.
+                sendCanvasSize();
             };
             ws.onclose = () => {
                 clearAckTimer();
@@ -2139,8 +2134,7 @@ function processSource() {
                 uploadPhase = null;
                 streamIndex = 0;
                 document.getElementById('btnSend').innerText = "STREAM JOB";
-                document.getElementById('statusMsg').innerText = "WS Disconnected. Reconnecting...";
-                document.getElementById('statusMsg').style.color = "red";
+                setStatus("WS Disconnected. Reconnecting...", "red");
                 document.getElementById('btnRepeat').style.display = 'none';
                 setTimeout(connectWS, 2000);
             };
@@ -2164,7 +2158,7 @@ function processSource() {
                         ws.send("GO");
                         uploadPhase = 'drawing';
                         document.getElementById('btnSend').innerText = "DRAWING...";
-                        document.getElementById('statusMsg').innerText = "Drawing… 0%";
+                        setStatus("Drawing… 0%");
                     } else {
                         sendNextChunk();
                     }
@@ -2185,8 +2179,7 @@ function processSource() {
                 if (data.startsWith("STAT|")) {
                     let parts = data.split("|");
                     if (parts[1] === "ERROR") {
-                        document.getElementById('statusMsg').innerText = "Device error: " + (parts[2] || "unknown");
-                        document.getElementById('statusMsg').style.color = "red";
+                        setStatus("Device error: " + (parts[2] || "unknown"), "red");
                         isStreaming = false; uploadPhase = null;
                         document.getElementById('btnSend').innerText = "STREAM JOB";
                         return;
@@ -2194,23 +2187,16 @@ function processSource() {
                     let n = parseInt(parts[2]), total = parseInt(parts[3]);
                     let pct = total > 0 ? Math.round((n / total) * 100) : 0;
                     if (parts[1] === "RUNNING" || parts[1] === "DONE") {
-                        document.getElementById('statusMsg').innerText = `Drawing… ${pct}% (${n}/${total})`;
+                        setStatus(`Drawing… ${pct}% (${n}/${total})`);
                         if (parts[1] === "DONE") {
                             isStreaming = false; uploadPhase = null;
                             document.getElementById('btnSend').innerText = "STREAM JOB";
-                            document.getElementById('statusMsg').innerText = "Job Complete.";
+                            setStatus("Job Complete.");
                             document.getElementById('btnRepeat').style.display = '';
                         }
                     } else if (parts[1] === "LOADING") {
-                        document.getElementById('statusMsg').innerText = `Uploading… ${pct}% (${n}/${total})`;
+                        setStatus(`Uploading… ${pct}% (${n}/${total})`);
                     }
-                    return;
-                }
-
-                // ===== Legacy ACK|<seq> (non-upload backpressure from device) =====
-                if (data.startsWith("ACK|")) {
-                    // Not in upload phase — old-style "ready for more" signal.
-                    if (isStreaming) sendNextChunk();
                     return;
                 }
 
@@ -2218,15 +2204,8 @@ function processSource() {
                 if (data.startsWith("CFG|")) {
                     try {
                         const config = JSON.parse(data.substring(4));
-                        ['A', 'B'].forEach(t => {
-                            ['up', 'down', 'right', 'left', 'scale_x_pos', 'scale_x_neg', 'scale_y_pos', 'scale_y_neg'].forEach(dir => {
-                                let el = document.getElementById(`cfg_${t}_${dir}`);
-                                if (el) {
-                                    let defaultVal = dir.startsWith('scale') ? 1.0 : 0.0;
-                                    el.value = (config[t] && config[t][dir] !== undefined) ? config[t][dir] : defaultVal;
-                                }
-                            });
-                        });
+                        // Refresh the calibration wizard saved-offset readouts.
+                        if (typeof renderCalibCfg === 'function') renderCalibCfg(config);
                     } catch (err) {
                         console.error("Failed to parse CFG:", err);
                     }
@@ -2236,20 +2215,12 @@ function processSource() {
         }
         connectWS();
 
-        // Send Skew config live update
-        function updateCfg(turret, direction, val) {
-            if (ws && ws.readyState === WebSocket.OPEN) {
-                ws.send(`CAL|${turret}|${direction}|${val}`);
-            }
-        }
-
         async function sendFast(cmd) { document.getElementById('manualGcode').value = cmd; await submitManual(); }
         async function submitManual() {
             const target = document.getElementById('manualTarget').value;
             const gcode = document.getElementById('manualGcode').value;
             if (!gcode.trim()) return;
             if (ws && ws.readyState === WebSocket.OPEN) ws.send(`M|${target}:${gcode}`);
-            else fetch('/manual', { method: 'POST', body: `${target}:${gcode}` });
         }
 
         document.getElementById('speedInput').addEventListener('input', (e) => {
@@ -2263,8 +2234,7 @@ function processSource() {
             uploadPhase = 'drawing';
             document.getElementById('btnRepeat').style.display = 'none';
             document.getElementById('btnSend').innerText = "DRAWING...";
-            document.getElementById('statusMsg').innerText = "Repeating last job… 0%";
-            document.getElementById('statusMsg').style.color = "#0f0";
+            setStatus("Repeating last job… 0%");
             ws.send("REPEAT");
         }
 
@@ -2273,6 +2243,105 @@ function processSource() {
             const mode = document.getElementById('ledMode').value;
             const bright = parseInt(document.getElementById('ledBrightness').value);
             ws.send(`LED|${mode}|${bright}`);
+        }
+
+// ===== Calibration Wizard (empirical 5-point piecewise-linear map) =====
+        // New device-side map: Home (center) + 4 physical corners per turret.
+        // While RAW mode is on, manual jog (M| G0) bypasses the live map so we
+        // measure raw step offsets; drawing/streaming is always mapped.
+
+        function sendCanvasSize() {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(`SETCANVAS|${CANVAS_W}|${CANVAS_H}`);
+            }
+        }
+
+        function calibSetRaw(on) {
+            if (ws && ws.readyState === WebSocket.OPEN) ws.send(`RAW|${on ? 1 : 0}`);
+        }
+
+        function calibSetStatus(msg, color) {
+            const el = document.getElementById('calibStatus');
+            if (el) {
+                el.innerText = msg;
+                el.style.color = color || '#0f0';
+            }
+        }
+
+        function calibBegin() {
+            calibSetRaw(true);
+            calibSetStatus('RAW mode ON — manual jog bypasses the map. Home both turrets first.', '#ff0');
+        }
+
+        function calibHome() {
+            calibSetRaw(true);
+            const target = (document.getElementById('manualTarget') || {}).value || 'BOTH';
+            if (ws && ws.readyState === WebSocket.OPEN) ws.send(`M|${target}:HOME`);
+            const label = target === 'A' ? 'Turret A' : (target === 'B' ? 'Turret B' : 'Both turrets');
+            calibSetStatus(`HOME done — ${label} zeroed at the center anchor. Jog to TR corner next.`, '#0f0');
+        }
+
+        function calibSave(corner, turret) {
+            if (ws && ws.readyState !== WebSocket.OPEN) {
+                calibSetStatus('Not connected to device.', 'red');
+                return;
+            }
+            ws.send(`SETCAL|${turret}|${corner}`);
+            calibSetStatus(`Saved ${corner} — Turret ${turret}. Jog the other turret to the same dot next.`, '#0f0');
+        }
+
+        function calibDone() {
+            calibSetRaw(false);
+            sendCanvasSize();
+            calibSetStatus('RAW off. Corner map applied; job coordinates now go through the map.', '#0f0');
+        }
+
+        // Update the "saved offsets" readouts from a CFG json payload.
+        function renderCalibCfg(cfg) {
+            ['A', 'B'].forEach(function (t) {
+                ['tr', 'tl', 'bl', 'br'].forEach(function (c) {
+                    const el = document.getElementById(`calib_shown_${t}_${c}`);
+                    if (!el) return;
+                    let v = cfg[t] && cfg[t].corners && cfg[t].corners[c];
+                    el.innerText = v ? `${v[0]}, ${v[1]}` : '—';
+                });
+            });
+        }
+
+        // Verify the map: both turrets draw the SAME pattern (identical paths)
+        // so beam coincidence at every stroke is plainly visible.
+        function calibTestJob() {
+            calibSetRaw(false);
+            const OX = OFFSET_X, OY = OFFSET_Y;
+            const coords = [];
+            const seg = (x0, y0, x1, y1) => {
+                const n = Math.max(1, Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)));
+                for (let i = 0; i <= n; i++) {
+                    const t = i / n;
+                    coords.push({
+                        x: Math.round(x0 + (x1 - x0) * t),
+                        y: Math.round(y0 + (y1 - y0) * t),
+                        lzr: i === 0 ? 0 : 1
+                    });
+                }
+            };
+            // border box
+            seg(OX, OY, -OX, OY);
+            seg(-OX, OY, -OX, -OY);
+            seg(-OX, -OY, OX, -OY);
+            seg(OX, -OY, OX, OY);
+            // diagonals
+            seg(OX, OY, -OX, -OY);
+            seg(-OX, OY, OX, -OY);
+            // center cross
+            seg(0, OY, 0, -OY);
+            seg(-OX, 0, OX, 0);
+
+            if (!coords.length) return;
+            jobStream = buildDualStream(coords, coords.slice());
+            drawVectorPreview(coords);
+            startUpload();
+            calibSetStatus('Calibration test uploaded — A and B should coincide on every stroke.', '#0f0');
         }
     </script>
 </body>

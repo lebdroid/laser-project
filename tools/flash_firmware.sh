@@ -18,6 +18,7 @@ fi
 FILES=(
     "main.py"
     "config_store.py"
+    "calib.py"
     "state.py"
     "turret.py"
     "ws.py"

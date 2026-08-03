@@ -25,6 +25,7 @@ def main():
     files = [
         "main.py",
         "config_store.py",
+        "calib.py",
         "state.py",
         "turret.py",
         "ws.py",

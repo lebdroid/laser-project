@@ -2,16 +2,25 @@
         let ws, jobStream = [], streamIndex = 0, isStreaming = false;
         let uploadTotal = 0, uploadPhase = null;  // null | 'uploading' | 'drawing'
 
+        function setStatus(msg, color) {
+            const el = document.getElementById('statusMsg');
+            if (!el) return;
+            el.innerText = msg;
+            el.style.color = color || '#0f0';
+        }
+
         function connectWS() {
             ws = new WebSocket(`ws://${window.location.host}`);
             ws.onopen = () => {
                 ws.binaryType = "arraybuffer";
-                document.getElementById('statusMsg').innerText = "WS Connected. Ready.";
-                document.getElementById('statusMsg').style.color = "#0f0";
+                setStatus("WS Connected. Ready.");
                 // Request current config from ESP32 memory to populate UI
                 ws.send("GET_CFG");
                 // Resend LED settings so the device matches the UI after reconnect
                 sendLedSettings();
+                // Sync current canvas half-extents so the calibration map
+                // normalizes against the size the UI is actually using.
+                sendCanvasSize();
             };
             ws.onclose = () => {
                 clearAckTimer();
@@ -19,8 +28,7 @@
                 uploadPhase = null;
                 streamIndex = 0;
                 document.getElementById('btnSend').innerText = "STREAM JOB";
-                document.getElementById('statusMsg').innerText = "WS Disconnected. Reconnecting...";
-                document.getElementById('statusMsg').style.color = "red";
+                setStatus("WS Disconnected. Reconnecting...", "red");
                 document.getElementById('btnRepeat').style.display = 'none';
                 setTimeout(connectWS, 2000);
             };
@@ -44,7 +52,7 @@
                         ws.send("GO");
                         uploadPhase = 'drawing';
                         document.getElementById('btnSend').innerText = "DRAWING...";
-                        document.getElementById('statusMsg').innerText = "Drawing… 0%";
+                        setStatus("Drawing… 0%");
                     } else {
                         sendNextChunk();
                     }
@@ -65,8 +73,7 @@
                 if (data.startsWith("STAT|")) {
                     let parts = data.split("|");
                     if (parts[1] === "ERROR") {
-                        document.getElementById('statusMsg').innerText = "Device error: " + (parts[2] || "unknown");
-                        document.getElementById('statusMsg').style.color = "red";
+                        setStatus("Device error: " + (parts[2] || "unknown"), "red");
                         isStreaming = false; uploadPhase = null;
                         document.getElementById('btnSend').innerText = "STREAM JOB";
                         return;
@@ -74,23 +81,16 @@
                     let n = parseInt(parts[2]), total = parseInt(parts[3]);
                     let pct = total > 0 ? Math.round((n / total) * 100) : 0;
                     if (parts[1] === "RUNNING" || parts[1] === "DONE") {
-                        document.getElementById('statusMsg').innerText = `Drawing… ${pct}% (${n}/${total})`;
+                        setStatus(`Drawing… ${pct}% (${n}/${total})`);
                         if (parts[1] === "DONE") {
                             isStreaming = false; uploadPhase = null;
                             document.getElementById('btnSend').innerText = "STREAM JOB";
-                            document.getElementById('statusMsg').innerText = "Job Complete.";
+                            setStatus("Job Complete.");
                             document.getElementById('btnRepeat').style.display = '';
                         }
                     } else if (parts[1] === "LOADING") {
-                        document.getElementById('statusMsg').innerText = `Uploading… ${pct}% (${n}/${total})`;
+                        setStatus(`Uploading… ${pct}% (${n}/${total})`);
                     }
-                    return;
-                }
-
-                // ===== Legacy ACK|<seq> (non-upload backpressure from device) =====
-                if (data.startsWith("ACK|")) {
-                    // Not in upload phase — old-style "ready for more" signal.
-                    if (isStreaming) sendNextChunk();
                     return;
                 }
 
@@ -98,15 +98,8 @@
                 if (data.startsWith("CFG|")) {
                     try {
                         const config = JSON.parse(data.substring(4));
-                        ['A', 'B'].forEach(t => {
-                            ['up', 'down', 'right', 'left', 'scale_x_pos', 'scale_x_neg', 'scale_y_pos', 'scale_y_neg'].forEach(dir => {
-                                let el = document.getElementById(`cfg_${t}_${dir}`);
-                                if (el) {
-                                    let defaultVal = dir.startsWith('scale') ? 1.0 : 0.0;
-                                    el.value = (config[t] && config[t][dir] !== undefined) ? config[t][dir] : defaultVal;
-                                }
-                            });
-                        });
+                        // Refresh the calibration wizard saved-offset readouts.
+                        if (typeof renderCalibCfg === 'function') renderCalibCfg(config);
                     } catch (err) {
                         console.error("Failed to parse CFG:", err);
                     }
@@ -116,20 +109,12 @@
         }
         connectWS();
 
-        // Send Skew config live update
-        function updateCfg(turret, direction, val) {
-            if (ws && ws.readyState === WebSocket.OPEN) {
-                ws.send(`CAL|${turret}|${direction}|${val}`);
-            }
-        }
-
         async function sendFast(cmd) { document.getElementById('manualGcode').value = cmd; await submitManual(); }
         async function submitManual() {
             const target = document.getElementById('manualTarget').value;
             const gcode = document.getElementById('manualGcode').value;
             if (!gcode.trim()) return;
             if (ws && ws.readyState === WebSocket.OPEN) ws.send(`M|${target}:${gcode}`);
-            else fetch('/manual', { method: 'POST', body: `${target}:${gcode}` });
         }
 
         document.getElementById('speedInput').addEventListener('input', (e) => {
@@ -143,8 +128,7 @@
             uploadPhase = 'drawing';
             document.getElementById('btnRepeat').style.display = 'none';
             document.getElementById('btnSend').innerText = "DRAWING...";
-            document.getElementById('statusMsg').innerText = "Repeating last job… 0%";
-            document.getElementById('statusMsg').style.color = "#0f0";
+            setStatus("Repeating last job… 0%");
             ws.send("REPEAT");
         }
 

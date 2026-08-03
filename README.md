@@ -27,8 +27,9 @@ all wirelessly.
   re-uploading.
 - **Save / Load jobs** — download jobs as `.laserjob` files and reload them
   later, restoring all settings.
-- **Calibration** — per-turret directional skew and scale factors adjusted
-  from the browser and persisted on the device.
+- **Calibration** — browser wizard measures each turret's beam at the four
+  physical canvas corners; persisted to the device as a 4-point map (identity
+  until set). Raw jog bypasses the map while measuring.
 - **RGB LED indicator** (GPIO 48) — colour-coded status at a glance, with
   adjustable mode and brightness from the web UI:
 
@@ -185,8 +186,8 @@ The interface is split into panels on a single page:
 | **Input Source** | Switch between Text, Image, SVG, Freehand Draw, Generative Patterns, and Live Calibrate modes. Adjust canvas width/height, dither mode, brightness bias, zoom, and invert. |
 | **Visualizer** | Shows the current artwork or toolpath preview with a centre crosshair and coordinate grid. |
 | **Controls** | Step speed slider, **STREAM JOB** (upload + play), **REPEAT LAST JOB**, **EMERGENCY STOP**, **SAVE JOB** / **LOAD JOB** (`.laserjob` files), and a live status message. |
-| **Manual Console** | Send G-code commands to turret A, B, or both: laser on/off (`M3`/`M5`), jog (`G0`), home (`HOME`), unlock (`UNLOCK`). |
-| **Calibration** | Per-turret directional skew (up/down/left/right) and per-direction scale factors. Values are sent to the device and persisted on change. |
+| **Manual Console** | Send G-code commands to turret A, B, or both: laser on/off (`M3`/`M5`), jog (`G0`), go home (`G0 X0 Y0`), set home (`HOME`), unlock (`UNLOCK`). |
+| **Calibration Wizard** | Measures each corner (`SET HOME` + four corner locks) to build the per-turret 4-corner map, persisted on the device. `RAW` mode bypasses the map for accurate measurements. |
 | **LED Status** | Mode dropdown (`Auto` / `Off` / `Rainbow`) and brightness slider (0–100%). Settings persist across WebSocket reconnects. |
 
 ---
@@ -202,19 +203,21 @@ turrets directly using this protocol.
 | From client | Effect |
 |-------------|--------|
 | `V\|<int>` | Set step interval in µs. Clamped to 200–100000. |
-| `CAL\|<turret>\|<dir>\|<val>` | Set calibration value, persist to `config.json`, reply `CFG\|<json>`. |
 | `GET_CFG` | Reply `CFG\|<json>` with current calibration. |
+| `SETCAL\|<turret>\|<corner>` | Read the turret's current stepper position and persist it as that corner (`tr`/`tl`/`bl`/`br`), reply `CFG\|<json>`. |
+| `SETCANVAS\|<w>\|<h>` | Store the canvas half-extents used by the calibration map. No reply. |
+| `RAW\|<0/1>` | Toggle raw jog — manual moves bypass the calibration map while measuring corners. |
 | `LED\|<mode>\|<brightness>` | Set LED mode (`auto`/`off`/`rainbow`) and brightness (0–100). No reply. |
 | `BEGIN\|<total>` | Allocate PSRAM buffers for `<total>` move-pairs, enter LOADING state. Reply `ACK\|0` or `STAT\|ERROR\|mem` (OOM). |
 | `GO` | Start drawing from the buffer. Only valid from READY state (all chunks loaded). |
 | `REPEAT` | Re-run the last completed job from its existing buffer without re-uploading. Only valid from DONE state. |
-| `M\|<target>:<gcode>` | Manual control. `target` = `A` / `B` / `BOTH`. G-codes: `M3` laser on, `M5` laser off, `G0`/`G1 X.. Y..` jog, `HOME` zero+clear, `UNLOCK` stop+release. |
+| `M\|<target>:<gcode>` | Manual control. `target` = `A` / `B` / `BOTH`. G-codes: `M3` laser on, `M5` laser off, `G0`/`G1 X.. Y..` jog, `HOME` zero+clear, `UNLOCK` stop + release all motors (both turrets). |
 | `CLEAR` | Abort everything: stop turrets, clear queues and buffers, lasers off, reply `ACK\|-1`. |
 
 ### Binary frames (opcode 0x2)
 
-After `BEGIN`, move data is uploaded as binary frames (not text `S|` lines).
-Each frame packs multiple moves into a compact byte layout:
+After `BEGIN`, move data is uploaded as binary frames. Each frame packs
+multiple moves into a compact byte layout:
 
 ```
 Header (7 bytes):
@@ -239,7 +242,7 @@ The device replies with `ACK|<next_expected_seq>` on success,
 |-------|------|
 | `ACK\|<seq>` | Chunk accepted, next expected sequence. |
 | `NACK\|<expected>` | Gap detected — client should backtrack. |
-| `CFG\|<json>` | Response to `GET_CFG` or `CAL|`. |
+| `CFG\|<json>` | Response to `GET_CFG`, `SETCAL|`, or `SETCANVAS|`. |
 | `STAT\|LOADING\|<n>\|<total>` | Upload progress. |
 | `STAT\|RUNNING\|<n>\|<total>` | Drawing progress. |
 | `STAT\|DONE\|<n>\|<total>` | Job complete (sent once per connection). |
@@ -261,15 +264,15 @@ This inlines `web/style.css` and concatenates the JS modules into
 ## Project Structure
 
 ```
-main.py          config_store.py  state.py        turret.py
-ws.py            server.py        job.py          led.py
-netconf.py       config.json      index.html
+main.py          config_store.py  calib.py         state.py
+turret.py        ws.py            server.py        job.py
+led.py           netconf.py       config.json      index.html
 web/             tools/
 ```
 
 - `web/` — browser UI sources (canvas.js, dither.js, raster.js, toolpath.js,
-  stream.js, protocol.js, svg-worker.js, index.html, style.css)
-- `tools/` — build_html.py, flash_firmware.sh, gen_bluenoise.py
+  stream.js, protocol.js, calib.js, svg-worker.js, index.html, style.css)
+- `tools/` — build_html.py, flash_firmware.sh, flash_firmware.py, gen_bluenoise.py
 
 See `AGENTS.md` for detailed firmware architecture and internals.
 

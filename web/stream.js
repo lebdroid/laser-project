@@ -2,6 +2,7 @@
         const ACK_TIMEOUT_MS = 2000;
         let ackTimer = null;
         let lastChunkSent = null;  // the ArrayBuffer sent, for retry
+        let loadedJobActive = false;  // true only while a .laserjob file is the current source
 
         function clearAckTimer() {
             if (ackTimer) { clearTimeout(ackTimer); ackTimer = null; }
@@ -20,7 +21,7 @@
                     ws.send("GO");
                     uploadPhase = 'drawing';
                     document.getElementById('btnSend').innerText = "DRAWING...";
-                    document.getElementById('statusMsg').innerText = "Drawing… 0%";
+                    setStatus("Drawing… 0%");
                     // Safety net: if GO was ignored (device not READY), retry
                     // once more after a short delay.
                     setTimeout(() => {
@@ -50,7 +51,7 @@
             uploadPhase = 'uploading';
             document.getElementById('btnRepeat').style.display = 'none';
             document.getElementById('btnSend').innerText = "UPLOADING...";
-            document.getElementById('statusMsg').innerText = `Uploading… 0% (0/${uploadTotal})`;
+            setStatus(`Uploading… 0% (0/${uploadTotal})`);
             ws.send("CLEAR");
             ws.send(`BEGIN|${uploadTotal}`);
             // Device replies ACK|0 -> protocol.js sends first chunk from seq 0.
@@ -58,7 +59,7 @@
             startAckTimer();
         }
 
-        function convertFreehandToTextStream() {
+        function streamFreehandDrawing() {
             if (drawHistory.length === 0) return alert("Nothing drawn yet!");
 
             let originalCoords = drawHistory.map(cmd => {
@@ -74,8 +75,7 @@
 
             let coordsA = [...originalCoords];
 
-            // FIX APPLIED: Look back one point so Turret B doesn't drag laser lines while reversing
-            // let coordsB = [...originalCoords].reverse();
+            // Turret B retraces the same path so both lasers stay superimposed.
             let coordsB = [...originalCoords]
 
             jobStream = buildDualStream(coordsA, coordsB);
@@ -88,7 +88,7 @@
             // ---- FREE DRAW ----
             if (currentMode === 'draw') {
                 if (drawHistory.length === 0) return alert("Nothing drawn yet!");
-                convertFreehandToTextStream();   // This already sets jobStream + starts upload
+                streamFreehandDrawing();   // This already sets jobStream + starts upload
                 return;
             }
 
@@ -100,11 +100,10 @@
             }
 
             // ---- TEXT / IMAGE (raster) ----
-            // If jobStream is already populated (e.g. from a loaded .laserjob
-            // file), use it directly instead of rebuilding from the current
-            // input. This prevents a loaded job from being overwritten by the
-            // default text/image rasterizer.
-            if (jobStream && jobStream.length > 0) {
+            // Only a genuinely loaded .laserjob file re-uses the existing
+            // jobStream. Anything else (stale cal-test, SVG/generative, a
+            // rebuilt raster) must be regenerated from the current input.
+            if (loadedJobActive && jobStream && jobStream.length > 0) {
                 startUpload();
                 return;
             }
@@ -175,17 +174,18 @@
                 lastChunkSent = buf;
                 ws.send(buf);
                 let pct = Math.round((streamIndex / uploadTotal) * 100);
-                document.getElementById('statusMsg').innerText = `Uploading… ${pct}% (${streamIndex}/${uploadTotal})`;
+                setStatus(`Uploading… ${pct}% (${streamIndex}/${uploadTotal})`);
                 startAckTimer();
             }
         }
 
         function stopStream() {
             isStreaming = false; jobStream = [];
+            loadedJobActive = false;
             uploadPhase = null; uploadTotal = 0;
             if (ws && ws.readyState === WebSocket.OPEN) ws.send("CLEAR");
             document.getElementById('btnSend').innerText = "STREAM JOB";
-            document.getElementById('statusMsg').innerText = "STOPPED.";
+            setStatus("STOPPED.");
             document.getElementById('btnRepeat').style.display = 'none';
         }
 
@@ -265,7 +265,7 @@
             document.body.appendChild(a);
             a.click();
             setTimeout(() => document.body.removeChild(a), 100);
-            document.getElementById('statusMsg').innerText = `Saved ${jobStream.length} moves`;
+            setStatus(`Saved ${jobStream.length} moves`);
         }
 
         function loadJob(file) {
@@ -276,6 +276,7 @@
                     const payload = JSON.parse(e.target.result);
                     if (!payload.jobStream || !Array.isArray(payload.jobStream)) throw new Error('Invalid format');
                     jobStream = payload.jobStream;
+                    loadedJobActive = true;
                     if (payload.canvasW && payload.canvasH) {
                         const wIn = document.getElementById('canvasWidthInput');
                         const hIn = document.getElementById('canvasHeightInput');
@@ -295,8 +296,7 @@
                         if (iEl) iEl.checked = payload.invert;
                     }
                     previewLoadedJob();
-                    document.getElementById('statusMsg').innerText = `Loaded ${jobStream.length} moves — press STREAM JOB`;
-                    document.getElementById('statusMsg').style.color = "#0f0";
+                    setStatus(`Loaded ${jobStream.length} moves — press STREAM JOB`);
                 } catch (err) {
                     alert('Failed to load job: ' + err.message);
                 }

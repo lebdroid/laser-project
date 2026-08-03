@@ -4,7 +4,6 @@ import time
 import binascii
 import hashlib
 
-import state
 import job
 import led
 from ws import send_ws_frame, read_ws_frame, handle_frame, EOF
@@ -53,37 +52,14 @@ def web_server_thread(turrets):
                 )
                 conn.settimeout(0.01)
                 led.set_ws_connected(True)
-                waiting_for_data = False
                 last_stat = 0     # time of last STAT|RUNNING send (ms)
                 done_sent = False
-
-                # ---------- INITIAL ACK REMOVED ----------
-                # (It caused duplicate chunk 0→3)
 
                 while True:
                     job_st = job.status()[0]
 
-                    # Legacy backpressure ACK: only when no job is active (IDLE).
-                    # During LOADING/RUNNING, ACKs are handled per-chunk in
-                    # handle_frame and progress is sent via STAT.
-                    if job_st == job.IDLE:
-                        len_a, len_b = 0, 0
-                        if turrets["A"].lock.acquire(False):
-                            len_a = len(turrets["A"].queue)
-                            turrets["A"].lock.release()
-                        if turrets["B"].lock.acquire(False):
-                            len_b = len(turrets["B"].queue)
-                            turrets["B"].lock.release()
-
-                        ACK_THRESHOLD = 50
-                        if len_a < ACK_THRESHOLD and len_b < ACK_THRESHOLD and not waiting_for_data:
-                            if send_ws_frame(conn, f"ACK|{state.last_received_seq}"):
-                                waiting_for_data = True
-                            else:
-                                break
-
                     # Best-effort progress during RUNNING (every ~1s of motion).
-                    elif job_st == job.RUNNING:
+                    if job_st == job.RUNNING:
                         done_sent = False  # reset so the next DONE re-announces
                         now = time.ticks_ms()
                         if time.ticks_diff(now, last_stat) > 1000:
@@ -112,17 +88,7 @@ def web_server_thread(turrets):
                         time.sleep_ms(5)
                         continue
 
-                    # Any received frame means data flowed, so the previous ACK is
-                    # satisfied and we may ACK again. This prevents an interleaved
-                    # M|/V|/CAL|/GET_CFG from leaving waiting_for_data=True and
-                    # stalling the S| stream indefinitely. handle_frame may still
-                    # override (e.g. CLEAR sets True after ACKing -1).
-                    waiting_for_data = False
-
-                    wf, should_break = handle_frame(frame, conn, turrets)
-                    if wf is not None:
-                        waiting_for_data = wf
-                    if should_break:
+                    if handle_frame(frame, conn, turrets):
                         break
 
                     time.sleep_ms(1)

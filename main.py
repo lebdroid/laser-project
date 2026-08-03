@@ -1,7 +1,6 @@
 import time
 import _thread
 
-import config_store
 import state
 import job
 import led
@@ -54,5 +53,8 @@ while True:
             turret_B.update()
     except Exception as e:
         print("[main] step error:", e)
-    led.update()
+    try:
+        led.update()
+    except Exception as e:
+        print("[led] update error:", e)
     time.sleep_us(state.STEP_INTERVAL)
