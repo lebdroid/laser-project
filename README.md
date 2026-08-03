@@ -192,6 +192,55 @@ The interface is split into panels on a single page:
 
 ---
 
+## Calibration
+
+Calibration makes the software's canvas coordinates line up with the physical
+glow canvas. Each turret records how many motor steps it takes to reach the
+four physical corners of the canvas, measured relative to the shared center
+("Home"). The device builds a map from those four corner measurements and
+interpolates between them, so every drawing coordinate lands on the right
+spot on the real canvas. Until at least one corner is measured, the map is a
+no-op and raw coordinates are used.
+
+### Calibrating step by step
+
+1. Position the canvas so both beams can reach all four corners. Mark the
+   center and the corners with small reference dots if you can — it makes
+   aiming much easier.
+2. In the web UI, switch the Input Source to **Live Calibrate**.
+3. In the Manual Console, set the target to **Turret A** and press
+   **START RAW**. RAW mode makes manual jog moves bypass the map, so you
+   measure true motor offsets instead of warped ones.
+4. Jog Turret A's beam onto the physical center (click the grid, or send
+   `G0 X0 Y0`), then jog Turret B's beam onto the *same* center spot. Now
+   press **SET HOME** for A and for B — this just zeroes both counters at
+   the same physical point; it does not move the motors.
+5. For each corner in the wizard table (Top-Right, Top-Left, Bottom-Left,
+   Bottom-Right):
+   - Jog Turret A's beam onto the corner dot and press **Save A**.
+   - Jog Turret B's beam onto the *same* dot and press **Save B**.
+   - Always approach the dot from the same direction (for example, always
+     from the left). Stepper backlash makes the beam land slightly
+     differently depending on which way you approached.
+6. Press **FINISH** — RAW mode turns off and the map applies to all
+   drawing from now on.
+7. Press **RUN CAL TEST**. Both lasers should trace the same box,
+   diagonals, and center cross, perfectly superimposed. If the beams
+   separate, re-check the corners they diverge near.
+
+### Tips
+
+- Calibration is saved to `config.json` on the device, so it survives
+  power cycles and reboots.
+- If the beams match at the corners but drift apart at the center, redo
+  the **SET HOME** step so both turrets share the same center anchor.
+- If the beams diverge at one corner, just redo that corner (approaching
+  from the same direction again).
+- The map is normalized by the canvas size — calibrate with the canvas
+  size you plan to draw with.
+
+---
+
 ## WebSocket Protocol Reference
 
 The device listens on port 80 and upgrades to WebSocket when it detects an
